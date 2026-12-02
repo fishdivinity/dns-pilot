@@ -23,6 +23,13 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt pyflakes
 
+      # 依赖写的是范围，workflow 里的 3.13 也会随 runner 更新——把实际用到的版本
+      # 留在日志里，出问题时才知道当时跑的是什么。
+      - name: Record the toolchain
+        run: |
+          python -VV
+          python -m pip list
+
       # pyflakes 只查「引用了不存在的名字」这类硬错误。历史上三次崩溃
       # （ipaddress / time / 云厂商异常类未导入）都是它一眼能看出来的。
       - name: Lint
