@@ -65,27 +65,34 @@ def _write_version_file(version: str) -> str:
     os.makedirs(build_dir, exist_ok=True)
     path = os.path.join(build_dir, "version_info.txt")
 
+    # 版本资源里只用 ASCII：PyInstaller 读这个文件时会先猜编码，
+    # 中文内容一旦猜错就是构建期的 UnicodeDecodeError，而这里显示的
+    # 只是文件属性，不值得为此冒险。
     info = VSVersionInfo(
-        ffi=FixedFileInfo(filevers=four, prodvers=four, mask=0x3F, flags=0x0,
-                          OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+        # 按位置传参而不是关键字：FixedFileInfo 的参数名就是那些 DWORD 字段名，
+        # 拼错一个就是一个构建期 TypeError，而顺序在它自己的 docstring 里是固定的。
+        ffi=FixedFileInfo(four, four, 0x3F, 0x0, 0x40004, 0x1, 0x0, (0, 0)),
         kids=[
             StringFileInfo([
                 StringTable("080404b0", [
                     StringStruct("CompanyName", "fishdivinity"),
-                    StringStruct("FileDescription", "云 DNS 管理器"),
+                    StringStruct("FileDescription", "Cloud DNS Manager"),
                     StringStruct("FileVersion", version),
                     StringStruct("InternalName", "CloudDnsManager"),
                     StringStruct("LegalCopyright",
-                                 "Copyright (C) 2026 fishdivinity · GNU GPL v3"),
+                                 "Copyright (C) 2026 fishdivinity - GNU GPL v3"),
                     StringStruct("OriginalFilename", "CloudDnsManager.exe"),
-                    StringStruct("ProductName", "云 DNS 管理器"),
+                    StringStruct("ProductName", "Cloud DNS Manager"),
                     StringStruct("ProductVersion", version),
                 ]),
             ]),
             VarFileInfo([VarStruct("Translation", [2052, 1200])]),
         ],
     )
-    info.tofile(path)
+    # 新版 PyInstaller 没有 tofile()：它从文本形式的 __str__ 反序列化，
+    # 所以这里直接写 str(info)，就是 pyi-grab_version 生成的那种文件。
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(str(info))
     return path
 
 
