@@ -13,7 +13,7 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v5
         with:
@@ -153,3 +153,4 @@ jobs:
             "| ${{ steps.version.outputs.stem }}.exe | ${{ steps.assets.outputs.exe_mb }} MB |",
             "| ${{ steps.version.outputs.stem }}.zip | ${{ steps.assets.outputs.zip_mb }} MB |"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
