@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-label="Cloud DNS Manager">
+  <!-- 小尺寸（16/24/32px）专用：和大图同一个云朵轮廓，只是去掉背层、渐变与角标。
+       那些细节在 16px 只剩下脏点（角标直径不到 5px），但轮廓必须和 48px 以上一致，
+       否则任务栏小图标与开始菜单大图标看起来是两朵不同的云。 -->
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3b7bff"/>
+      <stop offset="0.55" stop-color="#2f6bff"/>
+      <stop offset="1" stop-color="#16b8c8"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="12" fill="url(#bg)"/>
+
+  <!-- 与大图 icon.svg 的前层完全相同的三个形状，按同一中心放大到铺满 -->
+  <g fill="#ffffff" transform="translate(32, 32) scale(1.333) translate(-32.25, -28.75)">
+    <circle cx="25" cy="28.5" r="10"/>
+    <circle cx="37.5" cy="26" r="12"/>
+    <rect x="15" y="28.5" width="32" height="15" rx="7.5"/>
+  </g>
+</svg>

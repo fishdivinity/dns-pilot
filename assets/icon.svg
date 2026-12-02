@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-label="Cloud DNS Manager">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3b7bff"/>
+      <stop offset="0.55" stop-color="#2f6bff"/>
+      <stop offset="1" stop-color="#16b8c8"/>
+    </linearGradient>
+    <!-- 高光做成和底板同形状的圆角矩形：早先用大圆 + clipPath，
+         Qt 的 SVG 渲染器没有正确裁剪，圆角外面留下一圈半透明白（看起来像灰边）。 -->
+    <linearGradient id="gloss" x1="8" y1="2" x2="34" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 云的前层用极浅的竖向渐变，白得不再像一块贴纸 -->
+    <linearGradient id="cloud" x1="32" y1="12" x2="32" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6efff"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="41" y1="34" x2="53" y2="47" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffc472"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="14" fill="url(#gloss)"/>
+
+  <!-- 云的背层：向左上错开一点、半透明，制造厚度 -->
+  <g fill="#ffffff" fill-opacity="0.38" transform="translate(-1, -1.3)">
+    <circle cx="25" cy="27.5" r="10.5"/>
+    <circle cx="38" cy="25" r="12.5"/>
+    <rect x="14" y="27" width="34" height="15.5" rx="7.75"/>
+  </g>
+
+  <!-- 云的前层：三个形状并成一块，右下角被角标压住 -->
+  <g fill="url(#cloud)">
+    <circle cx="25" cy="28.5" r="10"/>
+    <circle cx="37.5" cy="26" r="12"/>
+    <rect x="15" y="28.5" width="32" height="15" rx="7.5"/>
+  </g>
+
+  <!-- 记录角标：压在云朵右下角上，暗示「一个域名下挂着多条记录」 -->
+  <circle cx="46" cy="39" r="7.8" fill="url(#badge)"/>
+  <circle cx="46" cy="39" r="7.8" fill="none" stroke="#0b1a33" stroke-opacity="0.14"
+          stroke-width="1.2"/>
+  <circle cx="46" cy="39" r="2.7" fill="#12305e" fill-opacity="0.72"/>
+</svg>
