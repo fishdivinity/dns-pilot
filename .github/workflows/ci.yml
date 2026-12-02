@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyflakes
+
+      # pyflakes 只查「引用了不存在的名字」这类硬错误。历史上三次崩溃
+      # （ipaddress / time / 云厂商异常类未导入）都是它一眼能看出来的。
+      - name: Lint
+        run: python -m pyflakes dnsmanager cloud_dns_manager.py
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      # 单元测试不建界面，所以单独跑一次离屏冒烟，确认窗口与各对话框真能构造出来。
+      - name: GUI smoke test (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python scripts/smoke_gui.py

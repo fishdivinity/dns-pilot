@@ -1,0 +1,155 @@
+name: Release
+
+# 推一个 vX.Y.Z 标签即发布：校验版本号、跑测试、打两种产物、建 Release。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $version = python -c "import dnsmanager; print(dnsmanager.__version__)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "stem=CloudDnsManager-$version-windows-x64" >> $env:GITHUB_OUTPUT
+
+      # 标签和代码里的版本号必须一致，否则 Release 页写的版本和程序里显示的版本会分叉。
+      - name: Verify tag matches version
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          if ("v$version" -ne "$env:GITHUB_REF_NAME") {
+            Write-Error "tag $env:GITHUB_REF_NAME does not match dnsmanager.__version__ v$version"
+            exit 1
+          }
+
+      - name: Verify release notes exist
+        shell: pwsh
+        run: |
+          $notes = "docs/releases/$env:GITHUB_REF_NAME.md"
+          if (-not (Test-Path $notes)) {
+            Write-Error "missing $notes; start from docs/releases/TEMPLATE.md"
+            exit 1
+          }
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyflakes pyinstaller
+
+      - name: Lint
+        run: python -m pyflakes dnsmanager cloud_dns_manager.py
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build single-file exe
+        run: python -m PyInstaller --noconfirm --clean packaging/CloudDnsManager.spec
+
+      - name: Build portable folder
+        run: python -m PyInstaller --noconfirm --clean packaging/CloudDnsManager-onedir.spec
+
+      # 打包排除项写错时,程序会在 import 阶段就崩,而不是等到用户双击。
+      # 无控制台的程序崩溃会弹一个模态框把 CI 卡住,所以这里用超时兜底:
+      # 20 秒内没退出就判定失败。
+      - name: Smoke-test both builds
+        shell: pwsh
+        run: |
+          foreach ($exe in @("dist/CloudDnsManager.exe", "dist/CloudDnsManager/CloudDnsManager.exe")) {
+            if (-not (Test-Path $exe)) { Write-Error "missing $exe"; exit 1 }
+            $p = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -WindowStyle Hidden
+            if (-not $p.WaitForExit(20000)) {
+              $p.Kill()
+              Write-Error "$exe did not exit within 20 s"
+              exit 1
+            }
+            if ($p.ExitCode -ne 0) {
+              Write-Error "$exe exited with $($p.ExitCode)"
+              exit 1
+            }
+            "ok: $exe"
+          }
+
+      - name: Collect assets
+        id: assets
+        shell: pwsh
+        run: |
+          $stem = "${{ steps.version.outputs.stem }}"
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+
+          Copy-Item "dist/CloudDnsManager.exe" "release-assets/$stem.exe"
+
+          # zip 里保留一层同名目录，解压出来就是一个可直接运行的文件夹
+          New-Item -ItemType Directory -Force -Path "release-assets/pkg" | Out-Null
+          Copy-Item "dist/CloudDnsManager" "release-assets/pkg/CloudDnsManager" -Recurse
+          Compress-Archive -Path "release-assets/pkg/CloudDnsManager" `
+                           -DestinationPath "release-assets/$stem.zip" -CompressionLevel Optimal
+          Remove-Item -Recurse -Force "release-assets/pkg"
+
+          $lines = foreach ($name in @("$stem.exe", "$stem.zip")) {
+            $hash = (Get-FileHash "release-assets/$name" -Algorithm SHA256).Hash.ToLower()
+            "$hash  $name"
+          }
+          $lines | Out-File -FilePath "release-assets/SHA256SUMS.txt" -Encoding ascii
+
+          $exeMb = [math]::Round((Get-Item "release-assets/$stem.exe").Length / 1MB, 1)
+          $zipMb = [math]::Round((Get-Item "release-assets/$stem.zip").Length / 1MB, 1)
+          "exe_mb=$exeMb" >> $env:GITHUB_OUTPUT
+          "zip_mb=$zipMb" >> $env:GITHUB_OUTPUT
+
+      # Release 正文里 ../../ 这类相对链接没有当前文件作参照，会指到仓库根。
+      # 这里在发布前换成指向本标签的绝对地址，仓库里保留能直接点开的相对链接。
+      - name: Expand relative links for the release body
+        shell: pwsh
+        run: |
+          $notes = "docs/releases/$env:GITHUB_REF_NAME.md"
+          $body = Get-Content $notes -Raw
+          $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/blob/$env:GITHUB_REF_NAME"
+          $body = $body -replace '\]\(\.\./\.\./', "]($base/"
+          if ($body -match '\]\(\.\./') {
+            Write-Error "unresolved relative link in $notes"
+            exit 1
+          }
+          $body | Out-File -FilePath "$env:RUNNER_TEMP/release-notes.md" -Encoding utf8
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $notes = "$env:RUNNER_TEMP/release-notes.md"
+          $assets = @(
+            "release-assets/${{ steps.version.outputs.stem }}.exe",
+            "release-assets/${{ steps.version.outputs.stem }}.zip",
+            "release-assets/SHA256SUMS.txt"
+          )
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag @assets --clobber
+            gh release edit $tag --draft=false --notes-file $notes --title "$tag" --latest
+          } else {
+            gh release create $tag @assets --draft=false --notes-file $notes --title "$tag" --latest
+          }
+
+      - name: Summary
+        shell: pwsh
+        run: |
+          @(
+            "| asset | size |",
+            "| --- | --- |",
+            "| ${{ steps.version.outputs.stem }}.exe | ${{ steps.assets.outputs.exe_mb }} MB |",
+            "| ${{ steps.version.outputs.stem }}.zip | ${{ steps.assets.outputs.zip_mb }} MB |"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
