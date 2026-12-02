@@ -191,8 +191,8 @@ python scripts/build_icon.py
 以 **GNU GPL v3** 发布，全文见 [LICENSE](LICENSE)。Copyright (C) 2026
 [fishdivinity](https://github.com/fishdivinity)。
 
-之所以不是 MIT：本程序用 `PyQt6` 做界面，而 PyQt6 只提供 GPL-3.0 或商业授权两种选择，
-以 GPL-3.0 使用它时整个程序就必须按 GPL-3.0 分发。`Qt` 自身是 LGPL-3.0/GPL-3.0 双许可，
-不是限制来源。想改用宽松许可，只有换成 `PySide6` 或购买 PyQt6 商业授权两条路。
+之所以是 GPL-3.0 而不是 MIT：界面依赖的 `PyQt6` 采用 GPL-3.0 / 商业双授权，
+以 GPL-3.0 使用它时，整个程序必须按 GPL-3.0 分发。`Qt` 自身是 LGPL-3.0/GPL-3.0 双许可，
+不是限制来源。
 
 各第三方组件及其许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

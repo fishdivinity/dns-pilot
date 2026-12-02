@@ -192,9 +192,8 @@ Release flow: [.github/RELEASING.md](.github/RELEASING.md) · versions: [CHANGEL
 **GNU GPL v3** — full text in [LICENSE](LICENSE). Copyright (C) 2026
 [fishdivinity](https://github.com/fishdivinity).
 
-Why not MIT: the UI is built on `PyQt6`, which is only offered under GPL-3.0 or a commercial
-licence from Riverbank. Using it under GPL-3.0 makes the whole program GPL-3.0. `Qt` itself
-is LGPL-3.0/GPL-3.0 dual-licensed and is not the constraint. Escaping it means switching to
-`PySide6` or buying a PyQt6 commercial licence.
+GPL-3.0 rather than MIT: the UI is built on `PyQt6`, which is dual-licensed under GPL-3.0 or a
+commercial licence from Riverbank — using it under GPL-3.0 makes the whole program GPL-3.0.
+`Qt` itself is LGPL-3.0/GPL-3.0 dual-licensed and is not the constraint.
 
 Every third-party component and its licence: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
