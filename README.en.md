@@ -45,15 +45,18 @@ needed. Both builds behave identically; pick by habit:
 
 ### First run: the SmartScreen prompt
 
-The first time you run the downloaded exe, Windows may show "Windows protected your PC"
-(Microsoft Defender SmartScreen). The file is **not code-signed**, it is brand new and has no
-download reputation yet — that is not a crash and not a virus warning.
+The first time you run the downloaded exe, Windows shows "Windows protected your PC" —
+Microsoft Defender SmartScreen blocked an unrecognised app. The file is **not code-signed**,
+it is brand new and has no download reputation yet — that is not a crash and not a virus
+warning.
 
-To run it: **More info** → **Run anyway**.
+To run it: click **Run anyway**. A given build only asks once.
 
-The only way to remove the prompt for good is a code-signing certificate (OV / EV, or Azure
-Trusted Signing). Until then **every new version's exe will show it once**; running the same
-build again does not.
+To stop the prompt appearing at all, right-click the exe → **Properties** → tick **Unblock**
+→ **OK**, which drops the "downloaded from the internet" mark.
+
+The only way to remove it for good is a code-signing certificate (OV / EV, or Azure Trusted
+Signing). Until then **every new version's exe will show it once**.
 
 ## Requirements
 
