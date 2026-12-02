@@ -60,6 +60,13 @@ def switch_language(app: QApplication) -> tuple[str, str]:
 
 
 def main() -> int:
+    # CI 的控制台可能不是 UTF-8（Windows runner 默认 cp1252），
+    # 直接打印中文窗口标题会抛 UnicodeEncodeError，把一次成功的冒烟变成失败。
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
     # QApplication 必须在整个脚本生命周期内保持被引用：放在 build() 里的话，
     # 函数一返回它就被回收，下一次建控件会直接 "Must construct a QApplication"。
     app = QApplication(sys.argv)
