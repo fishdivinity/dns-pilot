@@ -1,0 +1,190 @@
+<div align="center">
+
+<img src="assets/icon-256.png" width="88" alt="Cloud DNS Manager icon">
+
+# Cloud DNS Manager
+
+**Alibaba Cloud, Tencent Cloud, Huawei Cloud and Cloudflare DNS records — in one desktop window.**
+
+[![CI](https://img.shields.io/github/actions/workflow/status/fishdivinity/dns-pilot/ci.yml?branch=main&label=CI)](https://github.com/fishdivinity/dns-pilot/actions)
+[![release](https://img.shields.io/github/v/release/fishdivinity/dns-pilot)](https://github.com/fishdivinity/dns-pilot/releases/latest)
+[![license](https://img.shields.io/github/license/fishdivinity/dns-pilot)](LICENSE)
+[![platform](https://img.shields.io/badge/platform-Windows-blue)](#requirements)
+[![python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org/)
+
+[简体中文](README.md) · [Download](#download) · [From source](#run-from-source) · [Providers](#supported-providers) · [Common errors](#common-errors)
+
+</div>
+
+## Why this exists
+
+Publishing one DNS record is a one-minute job: open the console, find the zone, click add,
+fill the value, save. With zones spread across several providers and several accounts,
+that minute repeats — and every repeat starts with "which account owns this record?".
+
+The expensive part is not the form. It is **walking between consoles to find, copy and
+re-check**, especially when switching providers: dozens of records rebuilt by hand,
+and one you miss is a hostname that silently stops resolving.
+
+This program puts that in one window: multi-account login across four providers,
+whole-zone migration across accounts and providers, and everyday editing with bulk TTL changes.
+
+## Download
+
+Get it from [Releases](https://github.com/fishdivinity/dns-pilot/releases/latest) — no Python
+needed. Both builds behave identically; pick by habit:
+
+| Asset | Notes |
+| --- | --- |
+| `CloudDnsManager-<version>-windows-x64.exe` | **Single file**, double-click to run. Unpacks to a temp folder on first start; a cold start takes about 2–5 s |
+| `CloudDnsManager-<version>-windows-x64.zip` | **Folder build**: unzip and run `CloudDnsManager.exe` inside. Starts faster, and Qt's DLLs stay separate and replaceable |
+
+`SHA256SUMS.txt` is attached; verify with `Get-FileHash <file> -Algorithm SHA256`.
+
+- Windows may show "Windows protected your PC". That is the normal prompt for an unsigned
+  binary: **More info** → **Run anyway**.
+- `config.json` is created next to the program (portable mode); **Settings…** moves it.
+
+## Requirements
+
+- Windows 10 / 11.
+- From source: Python 3.13+ and the packages in `requirements.txt`.
+
+## Run from source
+
+```powershell
+python -m pip install -r requirements.txt
+
+python cloud_dns_manager.py        # keeps a console, easier to read errors
+python "DNS管理器.pyw"              # double-click launcher, no console window
+```
+
+The `.pyw` file is only a launcher: it puts the project folder on `sys.path` and reports a
+startup failure in a Windows message box — `pythonw` has no console, so the traceback
+would otherwise be lost.
+
+```powershell
+python cloud_dns_manager.py --version
+```
+
+## The three pages
+
+Use them in order ①②③:
+
+1. **Accounts** — add accounts (any number, any mix of providers) → **One-click sign in**.
+   The line underneath then reports how many accounts signed in and how many zones were found.
+2. **Batch migration** — pick source and target from the combined dropdowns (across accounts
+   and providers), **Read source records**, review the plan, then **Start migration**.
+   Rows are individually checkable, and the plan exports to CSV.
+3. **Record manager** — the zone dropdown loads records; add, edit, delete, enable/disable,
+   multi-select TTL change, click a header to sort, filter by type, search by keyword.
+
+Three migration rules:
+
+- NS and SOA are system records and are never migrated;
+- an existing same-name, same-type record is overwritten by default — untick that to skip instead;
+- a record whose value, priority and TTL already match is marked **skip**, so no write happens.
+
+One failing record does not stop the batch: the reason lands in the plan's result column
+and in the log.
+
+## Supported providers
+
+| Provider | Credentials | Notes |
+| --- | --- | --- |
+| Alibaba Cloud | AccessKey ID / Secret | Prefer a RAM user limited to AliyunDNSFullAccess |
+| Tencent Cloud | SecretId / SecretKey | DNSPod API 2021-03-23 |
+| Huawei Cloud | AccessKey / SecretKey | DNS v2; no line-based routing, no per-record pause |
+| Cloudflare | API Token | Needs Zone read + DNS edit; no per-record pause |
+
+A Huawei Cloud "record set" can hold several values. Editing such a record is refused
+with a pointer to the console, so the other values in the set are never overwritten by accident.
+
+## Secrets and data
+
+- Secrets are encrypted with Windows DPAPI for the **current user** before being written to
+  `config.json`; copying that file to another machine or user makes them unreadable.
+- The config lives in one of three places: the program folder (portable, default),
+  `%APPDATA%\CloudDnsManager`, or a folder you pick. Moving it copies the existing file first
+  and aborts as a whole on failure, so no pointer is left aimed at an empty folder.
+- The accounts page shows the exact config path and can open the folder.
+- Credentials go only to the provider's own API. There is no middle server.
+
+## Appearance and language
+
+Follows the Windows app mode by default (registry `AppsUseLightTheme`, which is the app
+theme — not `SystemUsesLightTheme`, which drives the taskbar). **Settings…** pins light or
+dark, and the "follow system" option tracks live changes.
+
+The UI language follows the system by default: a Chinese system gets Chinese, anything else
+gets English. **Settings…** can also pin it to 简体中文 or English, and the switch applies
+immediately — the program rebuilds its own window in place and keeps the signed-in accounts
+and the selected zone.
+
+## Common errors
+
+| Message | Fix |
+| --- | --- |
+| Alibaba Cloud `InvalidAccessKeyId` / `SignatureDoesNotMatch` | Wrong or deleted key |
+| Alibaba Cloud `Forbidden.RAM` | Grant `AliyunDNSFullAccess` to the RAM user |
+| Tencent Cloud `AuthFailure.SecretIdNotFound` / `SignatureFailure` | Wrong SecretId / SecretKey |
+| Tencent Cloud `AuthFailure.SignatureExpire` | System clock is off by more than 5 minutes |
+| Huawei Cloud `APIGW.0301` | Wrong AK/SK or signature |
+| Cloudflare `9109` | Invalid API Token |
+| `账号下没有域名 xxx` (zone not in this account) | Add the zone to that same provider account first |
+
+Each message carries the provider code plus a hint; fix it and sign in again.
+
+## Development
+
+```powershell
+python -m pip install -r requirements.txt pyflakes
+python -m pyflakes dnsmanager cloud_dns_manager.py    # undefined names, unused imports
+python -m unittest discover -s tests -v                # 47 tests, no pytest needed
+
+# build the window without a display
+$env:QT_QPA_PLATFORM="offscreen"; python scripts/smoke_gui.py
+
+# build both artifacts
+python -m pip install pyinstaller
+python -m PyInstaller --noconfirm --clean packaging/CloudDnsManager.spec
+python -m PyInstaller --noconfirm --clean packaging/CloudDnsManager-onedir.spec
+```
+
+```
+cloud_dns_manager.py        UI: three tabs, dialogs, background-thread plumbing
+dnsmanager/
+  __init__.py               version and author (window title, User-Agent)
+  config.py                 config read/write, DPAPI, data location
+  models.py                 record model, migration plan build + execute
+  i18n.py                   Chinese/English strings (the Chinese original is the key)
+  theme.py                  appearance: follow system, or pinned light/dark
+  providers/                Alibaba / Tencent / Huawei / Cloudflare adapters
+  ui/style.qss              small overrides on top of qdarktheme
+  ui/form.py                one shared geometry for dialog forms
+assets/                     icon source (icon.svg) plus generated sizes
+scripts/build_icon.py       renders the icon sizes and icon.ico from the SVG
+scripts/smoke_gui.py        offscreen UI smoke test
+packaging/                  PyInstaller specs (both share one collection rule set)
+tests/                      unit tests
+```
+
+Regenerate the icon after editing the SVG, or the exe and the window keep the old one:
+
+```powershell
+python scripts/build_icon.py
+```
+
+Release flow: [.github/RELEASING.md](.github/RELEASING.md) · versions: [CHANGELOG.en.md](CHANGELOG.en.md)
+
+## License
+
+**GNU GPL v3** — full text in [LICENSE](LICENSE). Copyright (C) 2026
+[fishdivinity](https://github.com/fishdivinity).
+
+Why not MIT: the UI is built on `PyQt6`, which is only offered under GPL-3.0 or a commercial
+licence from Riverbank. Using it under GPL-3.0 makes the whole program GPL-3.0. `Qt` itself
+is LGPL-3.0/GPL-3.0 dual-licensed and is not the constraint. Escaping it means switching to
+`PySide6` or buying a PyQt6 commercial licence.
+
+Every third-party component and its licence: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
