@@ -3,6 +3,12 @@
 推一个 `vX.Y.Z` 标签，`.github/workflows/release.yml` 会校验、测试、打包并建 Release。
 不需要任何密钥：工作流用仓库自带的 `GITHUB_TOKEN`（权限在 yml 里声明为 `contents: write`）。
 
+## 工作流为什么锁在 actions/checkout@v7
+
+本仓库是 **SHA-256 对象格式**（提交 ID 是 64 位十六进制）。`actions/checkout@v4` 及更早的版本
+只认 40 位的 SHA-1 对象 ID，检出时会以 `couldn't find remote ref <64 位哈希>` 失败——
+2026-12-02 首次发布时就踩到了这一点，只有 `v7` 能正常检出。改动这个版本号前先确认新版本仍然支持。
+
 ## 发一版要做的事
 
 1. 改 `dnsmanager/__init__.py` 里的 `__version__`，并在 `CHANGELOG.md`、`CHANGELOG.en.md`
