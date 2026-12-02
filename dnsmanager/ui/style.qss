@@ -1,0 +1,52 @@
+/* 云 DNS 管理器：在 qdarktheme 之上做少量点缀，保持深浅色都可读 */
+
+/* 小节标题：比正文略小、加粗、偏灰，用来分组而不是抢标题的位置 */
+QLabel#section {
+    color: #8a8f98;
+    font-size: 12px;
+    font-weight: 600;
+    padding-top: 2px;
+}
+
+QPushButton {
+    padding: 5px 14px;
+    border-radius: 6px;
+}
+
+QPushButton#primary {
+    background-color: #3b82f6;
+    color: #ffffff;
+    border: none;
+    font-weight: 600;
+}
+
+QPushButton#primary:hover {
+    background-color: #2f6fd8;
+}
+
+QPushButton#primary:disabled {
+    background-color: rgba(59, 130, 246, 0.30);
+    color: #8a8f98;
+}
+
+QLineEdit, QComboBox {
+    padding: 4px 6px;
+    border-radius: 6px;
+}
+
+QTableWidget {
+    border-radius: 8px;
+}
+
+QHeaderView::section {
+    padding: 5px 6px;
+    font-weight: 600;
+}
+
+QTabBar::tab {
+    padding: 6px 16px;
+}
+
+QPlainTextEdit {
+    border-radius: 8px;
+}
