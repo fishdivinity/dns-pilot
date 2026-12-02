@@ -3,6 +3,18 @@
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow Semantic Versioning.
 The git history is the full record — this file keeps only what a user can notice.
 
+## [1.0.1] - 2026-12-03
+
+### Added
+
+- The exe now carries a full version resource: product name, version, author and licence
+  show up in the file's properties and in Task Manager instead of blank fields.
+
+### Changed
+
+- The README gained a "First run" section: what the Windows SmartScreen prompt is, why it
+  appears and how to get past it. Only code signing removes it; 1.0.1 is still unsigned.
+
 ## [1.0.0] - 2026-12-02
 
 First public release.

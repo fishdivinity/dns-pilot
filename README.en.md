@@ -41,9 +41,19 @@ needed. Both builds behave identically; pick by habit:
 
 `SHA256SUMS.txt` is attached; verify with `Get-FileHash <file> -Algorithm SHA256`.
 
-- Windows may show "Windows protected your PC". That is the normal prompt for an unsigned
-  binary: **More info** → **Run anyway**.
 - `config.json` is created next to the program (portable mode); **Settings…** moves it.
+
+### First run: the SmartScreen prompt
+
+The first time you run the downloaded exe, Windows may show "Windows protected your PC"
+(Microsoft Defender SmartScreen). The file is **not code-signed**, it is brand new and has no
+download reputation yet — that is not a crash and not a virus warning.
+
+To run it: **More info** → **Run anyway**.
+
+The only way to remove the prompt for good is a code-signing certificate (OV / EV, or Azure
+Trusted Signing). Until then **every new version's exe will show it once**; running the same
+build again does not.
 
 ## Requirements
 

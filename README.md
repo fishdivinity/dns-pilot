@@ -41,8 +41,18 @@
 附件里还有 `SHA256SUMS.txt`，需要核对时用
 `Get-FileHash <文件> -Algorithm SHA256` 比对。
 
-- Windows 可能提示「已保护你的电脑」，这是未签名程序的常规提示：点「更多信息」→「仍要运行」。
 - 同一目录会生成 `config.json`（便携模式）；想放别处就用「设置…」换。
+
+### 首次运行提示（SmartScreen）
+
+下载来的 exe 第一次运行，Windows 可能弹出「Windows 已保护你的电脑」，标题栏写着
+Microsoft Defender SmartScreen。原因是这个文件**没有数字签名**、刚发布、还没有下载信誉——
+它既不是程序报错，也不是病毒警告。
+
+放行方式：点「更多信息」→「仍要运行」。
+
+要彻底去掉这个弹窗只有一条路：给 exe 买代码签名证书（OV / EV，或 Azure Trusted Signing）。
+在那之前，**每个新版本的 exe 都会遇到一次**；同一版本反复运行不会再弹。
 
 ## 运行要求
 

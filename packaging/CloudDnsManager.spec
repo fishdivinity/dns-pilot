@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, SPECPATH)
 
-from _common import ICON, ROOT, datas, excludes, hiddenimports  # noqa: E402
+from _common import ICON, ROOT, VERSION_FILE, datas, excludes, hiddenimports  # noqa: E402
 
 a = Analysis(
     [os.path.join(ROOT, "cloud_dns_manager.py")],
@@ -38,6 +38,7 @@ exe = EXE(
     [],
     name="CloudDnsManager",
     icon=ICON,
+    version=VERSION_FILE,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
