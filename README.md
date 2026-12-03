@@ -83,6 +83,7 @@ python cloud_dns_manager.py --version
 按 ①②③ 的顺序用一遍就够：
 
 1. **① 账号** —— 添加账号（可加多个、可混合服务商）→「一键登录」。
+   添加时先「测试连接」，测通才能保存；密钥或 API 地址改过就要重测。
    登录后显示已登录几个账号、共多少个域名。
 2. **② 批量迁移** —— 源 / 目标从汇总下拉框里选（可跨账号、跨服务商），
    「读取源记录」核对计划后「开始迁移」。计划表可以逐条勾选，也可以全选；
@@ -93,8 +94,9 @@ python cloud_dns_manager.py --version
 迁移的三条规则：
 
 - NS / SOA 是系统记录，不迁移；
-- 目标已存在的同名同类型记录默认覆盖，可取消勾选改为跳过；
-- 内容完全一致（值、优先级、TTL 都相同）的记录标为「跳过」，不产生写操作。
+- 判重按「主机记录 + 类型 + 值」：多 MX、轮询 A 这类同名同类型的多条记录各自独立判断；
+- 目标已有同值记录（MX 还要优先级相同）时，TTL 也相同就标「跳过」，
+  值或 TTL 不同则默认覆盖，可取消勾选改为跳过。
 
 单条记录失败不会中断整批：失败原因写回计划表的「结果/说明」列，日志里也有完整记录。
 
@@ -116,7 +118,7 @@ python cloud_dns_manager.py --version
   拷走配置文件到别的机器或别的用户下解不开。
 - 配置位置三选一：程序目录（便携，默认）、用户目录（`%APPDATA%\CloudDnsManager`）、自定义目录。
   换位置时会把现有配置复制过去，复制失败则整体放弃，不会留下指向空目录的指针。
-- 账号页底部显示当前配置文件的完整路径，「打开配置文件夹」直接跳过去。
+- 配置文件路径显示在「关于」里，可整段选中复制；「打开配置文件夹」直接跳过去。
 - 程序只把你填的密钥发往对应云厂商的接口，没有中间服务器。
 
 ## 外观与语言
@@ -139,18 +141,20 @@ python cloud_dns_manager.py --version
 | 腾讯云 `AuthFailure.SignatureExpire` | 本机时间偏差超过 5 分钟，校准系统时间 |
 | 华为云 `APIGW.0301` | AK/SK 或签名不对 |
 | Cloudflare `9109` | API Token 无效 |
-| 账号下没有域名 `xxx` | 域名要先添加到对应云厂商的同一个账号 |
+| 域名不在当前账号下（华为云 / Cloudflare 写作「账号里没有域名 `xxx`」） | 先把这个域名添加到对应云厂商的同一个账号里 |
 
-报错信息里带代码和提示，多数情况照着提示就能改；改完重新「一键登录」。
+报错摘要只占一行，点「详情」看厂商原文（错误码、HTTP 状态、RequestId）；改完重新「一键登录」。
 
 ## 开发
 
 ```powershell
-python -m pip install -r requirements.txt pyflakes
-python -m pyflakes dnsmanager cloud_dns_manager.py    # 查未定义名/未使用的导入
-python -m unittest discover -s tests -v                # 47 个用例，不需要装 pytest
+python -m pip install -r requirements.txt ruff mypy
+python -m ruff check .                                 # 风格与未定义名，规则见 pyproject.toml
+python -m mypy                                         # 类型检查：models / providers / config
+python -m unittest discover -s tests -v                # 单测：模型 / 适配层 / 配置 / 文案表 / 静态检查
+python scripts/static_checks.py                        # 只跑静态检查：翻译表死键、没人引用的定义
 
-# 没有显示器时也能确认界面建得起来
+# 没有显示器时也能确认界面建得起来（最后会再跑一次静态检查）
 $env:QT_QPA_PLATFORM="offscreen"; python scripts/smoke_gui.py
 
 # 本地打产物（两个都打一遍）
@@ -160,16 +164,20 @@ python -m PyInstaller --noconfirm --clean packaging/CloudDnsManager-onedir.spec
 ```
 
 ```
-cloud_dns_manager.py        界面：三个页签、各对话框、后台线程调度
+cloud_dns_manager.py        主窗口：三页装配、任务调度、配置持久化
 dnsmanager/
   __init__.py               版本号、作者（界面与 User-Agent 都从这里取）
   config.py                 配置读写、DPAPI 加密、数据位置
   models.py                 记录模型、迁移计划生成与执行
   i18n.py                   中英文案映射（中文原文就是键）
-  theme.py                  外观：跟随系统 / 固定浅色深色
+  theme.py                  外观与语义色：跟随系统 / 固定浅色深色
   providers/                阿里云 / 腾讯云 / 华为云 / Cloudflare 适配器
   ui/style.qss              在 qdarktheme 之上的少量样式
-  ui/form.py                对话框里统一的表单几何（标签列、字段宽度、行距）
+  ui/form.py                表单几何与「这是哪类文字」
+  ui/widgets.py             图标、表格、单元格、日志、状态色
+  ui/worker.py              后台线程
+  ui/dialogs.py             账号 / 记录 / 设置 / 关于 / 错误对话框
+  ui/pages/                 账号页、批量迁移页、解析管理页
 assets/                     图标：icon.svg 是源文件，其余由脚本生成
 scripts/build_icon.py       从 SVG 生成各尺寸 PNG 与 icon.ico
 scripts/smoke_gui.py        离屏建界面，冒烟用

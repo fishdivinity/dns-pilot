@@ -82,7 +82,9 @@ python cloud_dns_manager.py --version
 Use them in order ①②③:
 
 1. **Accounts** — add accounts (any number, any mix of providers) → **One-click sign in**.
-   The line underneath then reports how many accounts signed in and how many zones were found.
+   A new account must pass **Test connection** before it can be saved, and editing the key or
+   the endpoint means testing again. The line underneath then reports how many accounts signed
+   in and how many zones were found.
 2. **Batch migration** — pick source and target from the combined dropdowns (across accounts
    and providers), **Read source records**, review the plan, then **Start migration**.
    Rows are individually checkable, and the plan exports to CSV.
@@ -92,8 +94,10 @@ Use them in order ①②③:
 Three migration rules:
 
 - NS and SOA are system records and are never migrated;
-- an existing same-name, same-type record is overwritten by default — untick that to skip instead;
-- a record whose value, priority and TTL already match is marked **skip**, so no write happens.
+- records are matched on host + type + value, so multiple MX or round-robin A records that share
+  a name are each judged on their own;
+- when the target already holds that value (and, for MX, the same priority), an identical TTL
+  means **skip**; a different value or TTL is overwritten by default — untick that to skip instead.
 
 One failing record does not stop the batch: the reason lands in the plan's result column
 and in the log.
@@ -117,7 +121,8 @@ with a pointer to the console, so the other values in the set are never overwrit
 - The config lives in one of three places: the program folder (portable, default),
   `%APPDATA%\CloudDnsManager`, or a folder you pick. Moving it copies the existing file first
   and aborts as a whole on failure, so no pointer is left aimed at an empty folder.
-- The accounts page shows the exact config path and can open the folder.
+- The config path is shown in the About dialog and can be selected in one go; the accounts page
+  has a button that opens the folder.
 - Credentials go only to the provider's own API. There is no middle server.
 
 ## Appearance and language
@@ -141,18 +146,21 @@ and the selected zone.
 | Tencent Cloud `AuthFailure.SignatureExpire` | System clock is off by more than 5 minutes |
 | Huawei Cloud `APIGW.0301` | Wrong AK/SK or signature |
 | Cloudflare `9109` | Invalid API Token |
-| `账号下没有域名 xxx` (zone not in this account) | Add the zone to that same provider account first |
+| The zone is not in this account (`账号下没有域名 xxx` for Huawei Cloud / Cloudflare) | Add the zone to that same provider account first |
 
-Each message carries the provider code plus a hint; fix it and sign in again.
+An error summary is one line; **Details** holds the provider's own text (code, HTTP status,
+RequestId). Fix it and sign in again.
 
 ## Development
 
 ```powershell
-python -m pip install -r requirements.txt pyflakes
-python -m pyflakes dnsmanager cloud_dns_manager.py    # undefined names, unused imports
-python -m unittest discover -s tests -v                # 47 tests, no pytest needed
+python -m pip install -r requirements.txt ruff mypy
+python -m ruff check .                                 # style and undefined names, rules in pyproject.toml
+python -m mypy                                         # type check: models / providers / config
+python -m unittest discover -s tests -v                # model / adapters / config / strings / static checks
+python scripts/static_checks.py                        # static checks only: dead strings, unused definitions
 
-# build the window without a display
+# build the window without a display (it ends by running the static checks again)
 $env:QT_QPA_PLATFORM="offscreen"; python scripts/smoke_gui.py
 
 # build both artifacts
@@ -162,16 +170,20 @@ python -m PyInstaller --noconfirm --clean packaging/CloudDnsManager-onedir.spec
 ```
 
 ```
-cloud_dns_manager.py        UI: three tabs, dialogs, background-thread plumbing
+cloud_dns_manager.py        main window: tab assembly, task plumbing, config persistence
 dnsmanager/
   __init__.py               version and author (window title, User-Agent)
   config.py                 config read/write, DPAPI, data location
   models.py                 record model, migration plan build + execute
   i18n.py                   Chinese/English strings (the Chinese original is the key)
-  theme.py                  appearance: follow system, or pinned light/dark
+  theme.py                  appearance and semantic colours: follow system or pin light/dark
   providers/                Alibaba / Tencent / Huawei / Cloudflare adapters
   ui/style.qss              small overrides on top of qdarktheme
-  ui/form.py                one shared geometry for dialog forms
+  ui/form.py                form geometry, and which kind of text a label is
+  ui/widgets.py             icons, tables, cells, log pane, state colours
+  ui/worker.py              background thread
+  ui/dialogs.py             account / record / settings / about / error dialogs
+  ui/pages/                 accounts, migration and records pages
 assets/                     icon source (icon.svg) plus generated sizes
 scripts/build_icon.py       renders the icon sizes and icon.ico from the SVG
 scripts/smoke_gui.py        offscreen UI smoke test
