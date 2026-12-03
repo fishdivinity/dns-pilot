@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """无控制台启动器：双击本文件即可打开界面，不弹终端窗口。
 
 真正的实现是 cloud_dns_manager.py 与 dnsmanager 包；这里只负责：

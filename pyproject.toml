@@ -1,0 +1,45 @@
+# 只放工具配置，不放 [project]：版本号、依赖都在 dnsmanager/__init__.py 与
+# requirements.txt 里，不在这里复制第二份。
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+# ruff 默认只认 *.py / *.pyi：启动器是 .pyw，不显式加进来就永远不在检查范围内
+extend-include = ["*.pyw"]
+extend-exclude = [".tmp", ".tmp-tests", "build", "dist"]
+
+[tool.ruff.lint]
+# pyflakes 只查「引用了不存在的名字」；这一套把风格也变成可执行的门槛。
+# D 系列只取文档字符串的写法（D2xx/D4xx），不强制每个函数都写（D1xx）。
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "PIE", "RUF", "D"]
+ignore = [
+    "D1",      # 不强制「每个函数都要有 docstring」：界面回调的名字已经说明了用途
+    "D203",    # 与 D211 冲突，二选一
+    "D205",    # 中文 docstring 常常「标题即正文」，不强行隔空行
+    "D213",    # 与 D212 冲突，取 D212（首行即摘要）
+    "D400",    # 同上：不加句号更符合中文书写习惯
+    "D415",
+    "RUF001",  # 中文文案里的全角标点、非 ASCII 引号是刻意的
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.mccabe]
+# 12 是「超过就该拆」的线，不是审查时再讨论的建议
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]
+
+[tool.mypy]
+python_version = "3.13"
+# 只查数据与适配层：这三处是 AI 改动最频繁、错配代价最高的地方
+files = ["dnsmanager/models.py", "dnsmanager/providers", "dnsmanager/config.py"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+show_error_codes = true
+
+# requests 没带 py.typed，装上 stubs 只为消一条 import-untyped 不值得
+[[tool.mypy.overrides]]
+module = ["requests", "requests.*"]
+ignore_missing_imports = true
