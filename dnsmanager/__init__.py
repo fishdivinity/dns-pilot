@@ -4,9 +4,9 @@
 和云厂商请求的 User-Agent 都从这里取值，避免版本号散落到多处后彼此不一致。
 """
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 __author__ = "fishdivinity"
 __license__ = "GPL-3.0"
 __url__ = "https://github.com/fishdivinity/dns-pilot"
 
-__all__ = ["__version__", "__author__", "__license__", "__url__"]
+__all__ = ["__author__", "__license__", "__url__", "__version__"]
