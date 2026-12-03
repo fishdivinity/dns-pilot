@@ -19,24 +19,33 @@ LANGUAGES = [("auto", "跟随系统"), ("zh", "简体中文"), ("en", "English")
 _language = "zh"
 
 
+def _qt_language_name() -> str:
+    """Qt 读到的系统语言名，例如 `zh_CN`；Qt 不可用时是空串。
+
+    单独一个函数是给类型检查看的：`name` 在 `detect_language` 里要跨两条回退路径
+    赋值，mypy 2 不再从 try/except 的分支推断它的类型，而这里的返回值就是类型。
+    """
+    try:
+        from PyQt6.QtCore import QLocale
+        return str(QLocale.system().name() or "")
+    except Exception:
+        return ""
+
+
 def detect_language() -> str:
     """跟随系统语言：中文（含 zh-CN / zh-TW / zh-HK）用中文，其余用英文。
 
     优先问 Qt——它读的是 Windows 的显示语言列表，比环境变量更贴近
     「用户实际看到什么」；取不到时退回标准库的 locale。
     """
-    try:
-        from PyQt6.QtCore import QLocale
-        name = QLocale.system().name()
-    except Exception:
-        name = ""
+    name = _qt_language_name()
     if not name:
         import locale
         try:
             name = locale.getlocale()[0] or ""
         except Exception:
             name = ""
-    return "zh" if str(name).lower().startswith("zh") else "en"
+    return "zh" if name.lower().startswith("zh") else "en"
 
 
 def set_language(setting: str = "auto") -> str:
