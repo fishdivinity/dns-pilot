@@ -1,13 +1,16 @@
-"""对话框里统一的表单几何。
+"""对话框与页面共用的表单几何与文字样式。
 
 各对话框原来各自设了不同的最小宽度、字段又全部拉满，于是同一个程序里
 「账号」对话框的输入框 420px 宽、「记录」对话框 300px 宽，看起来像两个软件。
-这里把几条规则集中定义，对话框只引用常量：
+这里把几条规则集中定义，界面只引用常量：
 
   · 标签列右对齐、固定宽度，文字不会把输入框往右顶；
   · 字段列给固定宽度，不随对话框变宽而拉伸——输入框长得像一条跑道最难用；
   · 行距、组间距统一；
   · 对话框宽度按内容算，不再写死 setMinimumWidth。
+
+文字颜色不在这里定：灰色提示、状态色都由 style.qss 按 objectName / state 决定，
+这里只负责「这是哪一类文字」。
 """
 
 from __future__ import annotations
@@ -52,9 +55,16 @@ def fixed(widget: QWidget, width: int = FIELD_WIDTH) -> QWidget:
 def hint_label(text: str) -> QLabel:
     """次要说明文字：灰色、自动换行、可选中复制。"""
     label = QLabel(text)
+    label.setObjectName("muted")
     label.setWordWrap(True)
-    label.setStyleSheet("color:#8a8f98;")
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label
+
+
+def title_label(text: str) -> QLabel:
+    """页面标题：整个界面只有每页开头那一行用。"""
+    label = QLabel(text)
+    label.setObjectName("title")
     return label
 
 

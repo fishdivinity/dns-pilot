@@ -24,6 +24,12 @@
 | --- | --- | --- |
 | PyInstaller | GPL-2.0 **附例外条款** | 其 bootloader 的例外条款明确允许把打包出来的程序按任意许可分发，因此不影响本程序的 GPL-3.0 授权 |
 
+## 图标
+
+记录对话框复制按钮的两个图标（copy / copy-check）取自
+[lucide](https://lucide.dev/)，按 ISC 许可分发，Copyright (c) Lucide Contributors。
+源文件在 [assets/icons/](assets/icons/)，由 `scripts/build_icon.py` 生成界面用的 PNG。
+
 ## 为什么本程序是 GPL-3.0
 
 `PyQt6` 只提供两种授权：GPL-3.0，或向 Riverbank 购买商业许可。以 GPL-3.0 使用它，

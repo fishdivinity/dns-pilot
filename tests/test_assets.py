@@ -29,6 +29,19 @@ class IconTest(unittest.TestCase):
                 self.assertEqual((width, height), (size, size))
                 self.assertGreater(len(data), 100)
 
+    def test_ui_icons_are_rendered(self):
+        for name in ("copy", "copy-check"):
+            with self.subTest(name=name):
+                self.assertTrue((ASSETS / "icons" / f"{name}.svg").is_file())
+            for size in (16, 32):
+                path = ASSETS / "icons" / f"{name}-{size}.png"
+                with self.subTest(name=name, size=size):
+                    self.assertTrue(path.is_file(), f"missing {path.name}")
+                    data = path.read_bytes()
+                    self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                    width, height = struct.unpack(">II", data[16:24])
+                    self.assertEqual((width, height), (size, size))
+
     def test_ico_has_the_sizes_windows_asks_for(self):
         data = (ASSETS / "icon.ico").read_bytes()
         reserved, kind, count = struct.unpack("<HHH", data[:6])

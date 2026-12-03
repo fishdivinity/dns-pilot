@@ -1,9 +1,9 @@
-"""配置读取与保存，以及「数据保存位置」的管理。
+r"""配置读取与保存，以及「数据保存位置」的管理。
 
 数据放在哪里由三层决定，从具体到通用：
   1. 环境变量 CLOUD_DNSMGR_CONFIG 指向的配置文件（便携版 / 多份配置并存的场景）
   2. 程序目录下的 data_location.txt（「设置…」里换过目录后写下的指针）
-  3. 默认规则：程序目录可写就用程序目录，否则用 %APPDATA%\\CloudDnsManager
+  3. 默认规则：程序目录可写就用程序目录，否则用 %APPDATA%\CloudDnsManager
 
 密钥不落明文：Windows 上用 DPAPI 按当前用户加密，换一台机器或换一个用户都解不开。
 """
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import shutil
@@ -43,22 +44,32 @@ def pointer_path() -> str:
     return os.path.join(app_dir(), POINTER_FILE)
 
 
+_WRITABLE: dict[str, bool] = {}
+
+
 def _is_writable(path: str) -> bool:
-    """真的写一个文件再删掉：只查 os.access 在 Windows 上会被权限继承骗过去。"""
+    """真的写一个文件再删掉：只查 os.access 在 Windows 上会被权限继承骗过去。
+
+    结果按路径记住：这个判断带写盘副作用，而 data_dir() 在每次读写配置时都会被
+    调到，没有配置文件的那次启动会把「建目录 → 写探针 → 删探针」重复好几遍。
+    """
+    if path in _WRITABLE:
+        return _WRITABLE[path]
     try:
         os.makedirs(path, exist_ok=True)
         probe = os.path.join(path, ".write_test")
         with open(probe, "w", encoding="utf-8") as fh:
             fh.write("ok")
         os.remove(probe)
-        return True
+        _WRITABLE[path] = True
     except Exception:
-        return False
+        _WRITABLE[path] = False
+    return _WRITABLE[path]
 
 
 def read_pointer() -> str:
     try:
-        with open(pointer_path(), "r", encoding="utf-8") as fh:
+        with open(pointer_path(), encoding="utf-8") as fh:
             return fh.read().strip()
     except Exception:
         return ""
@@ -179,7 +190,7 @@ def unprotect_secret(text: str) -> str:
 # ---------------------------------------------------------------------------
 def _read_json(path: str) -> dict:
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             return json.load(fh) or {}
     except Exception:
         return {}
@@ -256,10 +267,8 @@ def load_config() -> dict:
         "language": raw.get("language", "auto") or "auto",
     }
     if migrated:
-        try:
+        with contextlib.suppress(Exception):
             save_config(config)
-        except Exception:
-            pass
     return config
 
 

@@ -72,11 +72,14 @@ EN: dict[str, str] = {
     "作者：{author}": "Author: {author}",
     "许可证：{license}": "License: {license}",
     "项目地址：{url}": "Project: {url}",
-    "配置文件：{path}": "Config file: {path}",
     "作者 {author} · v{version}": "Author {author} · v{version}",
     "保存": "Save",
     "取消": "Cancel",
     "关闭": "Close",
+    "详情": "Details",
+    "收起详情": "Hide details",
+    "复制详情": "Copy details",
+    "已复制": "Copied",
     "编辑": "Edit",
     "删除": "Delete",
     "名称": "Name",
@@ -113,6 +116,8 @@ EN: dict[str, str] = {
     "处理中…": "Working…",
     "请稍候": "Please wait",
     "上一个任务仍在执行，请等待完成。": "The previous task is still running. Please wait.",
+    "任务执行中，请等待完成后再关闭。":
+        "A task is still running; wait for it to finish before closing.",
     "操作失败": "Operation failed",
     "错误：{message}": "Error: {message}",
 
@@ -129,8 +134,9 @@ EN: dict[str, str] = {
     "打开配置文件夹": "Open config folder",
     "支持阿里云、腾讯云、华为云、Cloudflare，可加多个账号；"
     "点「一键登录」汇总管理所有域名。密钥只保存在本机，只发往对应云厂商的接口。":
-        "Alibaba Cloud, Tencent Cloud, Huawei Cloud and Cloudflare, with as many accounts as you like. "
-        "Sign in to gather every zone; keys stay on this machine and go only to that provider's API.",
+        "Alibaba Cloud, Tencent Cloud, Huawei Cloud and Cloudflare, with as many "
+        "accounts as you like. Sign in to gather every zone; keys stay on this "
+        "machine and go only to that provider's API.",
     "登录后所有域名会合并到「批量迁移」和「解析管理」的下拉框里。":
         "After signing in, every zone appears in the dropdowns on the migration and records pages.",
     "未登录": "Not signed in",
@@ -155,16 +161,22 @@ EN: dict[str, str] = {
     "API 地址": "API endpoint",
     "已登录 {accounts}/{total} 个账号，共 {zones} 个域名":
         "Signed in to {accounts}/{total} accounts, {zones} zones",
+    "测试连接": "Test connection",
+    "测通后才能保存。": "Pass the test to save.",
+    "请重新测试。": "Test again.",
+    "正在测试连接…": "Testing the connection…",
+    "测试通过。": "Passed.",
+    "测试失败。": "Failed.",
+    "共 {count} 个域名": "{count} zones",
+    "连接失败": "Connection failed",
     "{label}（{provider}）：{message}": "{label} ({provider}): {message}",
     "{label}：{detail}": "{label}: {detail}",
-    "配置目前保存在：\n{path}": "The config is currently stored in:\n{path}",
     "配置已保存到：{path}": "Config saved to: {path}",
     "配置保存失败：{error}": "Could not save the config: {error}",
     "保存位置失败": "Could not change the config location",
     "外观已跟随系统变化": "Appearance now follows the system",
 
     # 设置
-    "设置数据保存位置与外观。": "Choose where the config lives, and the appearance.",
     "程序目录：{path}": "Program folder: {path}",
     "用户目录：{path}": "User folder: {path}",
     "自定义目录：": "Custom folder:",
@@ -194,10 +206,12 @@ EN: dict[str, str] = {
     "MX 优先级": "MX priority",
     "解析线路": "Line",
     "按访问者所用运营商分流；一般保持「默认」即可，只有做多线分流时才需要选":
-        "Splits answers by the visitor's ISP; keep Default unless you actually do multi-line routing",
+        "Splits answers by the visitor's ISP; keep Default unless you really "
+        "do multi-line routing",
     "当前服务商不支持按线路分流，只能使用默认线路":
         "This provider cannot split by line; only the default line is available",
     "完整域名：{name}": "Full name: {name}",
+    "复制完整域名": "Copy the full name",
     "让域名指向一台服务器的 IPv4 地址，例如 1.2.3.4":
         "Points the name at a server's IPv4 address, e.g. 1.2.3.4",
     "让域名指向一台服务器的 IPv6 地址，例如 2400:3200::1":
@@ -228,7 +242,8 @@ EN: dict[str, str] = {
 
     # 关于
     "支持阿里云、腾讯云、华为云、Cloudflare 的跨账号、跨服务商解析管理。":
-        "Cross-account, cross-provider DNS records for Alibaba Cloud, Tencent Cloud, Huawei Cloud and Cloudflare.",
+        "Cross-account, cross-provider DNS records for Alibaba Cloud, "
+        "Tencent Cloud, Huawei Cloud and Cloudflare.",
 
     # 迁移页
     "源域名": "Source zone",
@@ -264,8 +279,10 @@ EN: dict[str, str] = {
     "目标未就绪": "Target not ready",
     "目标域名所属账号还没登录成功。": "The account owning the target zone is not signed in.",
     "确认迁移": "Confirm migration",
-    "将向 {domain}（{account}）写入 {total} 条记录（新建 {adds} 条，覆盖 {updates} 条）。\n源域名：{source}\n\n确定继续吗？":
-        "This writes {total} records to {domain} ({account}) — {adds} new, {updates} overwritten.\n"
+    "将向 {domain}（{account}）写入 {total} 条记录（新建 {adds} 条，覆盖 {updates} 条）。"
+    "\n源域名：{source}\n\n确定继续吗？":
+        "This writes {total} records to {domain} ({account}) — {adds} new, "
+        "{updates} overwritten.\n"
         "Source zone: {source}\n\nContinue?",
     "迁移完成": "Migration finished",
     "迁移完成：成功 {ok}，失败 {bad}": "Migration finished: {ok} succeeded, {bad} failed",
@@ -307,7 +324,6 @@ EN: dict[str, str] = {
     "新增解析": "Add record",
     "启用解析": "Enable",
     "暂停解析": "Disable",
-    "启用": "Enable",
     "暂停": "Disable",
     "批量改 TTL": "Change TTL",
     "点击列标题排序，再点一次切换升序/降序":
@@ -380,6 +396,14 @@ EN: dict[str, str] = {
     "目标已有相同记录": "The target already has an identical record",
     "覆盖目标已有记录": "Overwrites the record already in the target",
     "目标已存在（已选择不覆盖）": "Already in the target (overwrite is off)",
+    "目标同键记录已被本次计划占用，改为新建":
+        "The same-named record is taken by this plan; adding a new one instead",
+    "记录集含 {count} 条值，为避免只迁走一条，请到控制台处理":
+        "This record set holds {count} values; edit it in the console "
+        "so only one of them is not migrated",
+    "目标记录集含 {count} 条值，覆盖会丢掉其它值，请到控制台处理":
+        "The target record set holds {count} values; overwriting it would drop the "
+        "others, so edit it in the console",
     "跟随系统（默认应用模式）": "Follow system (app mode)",
     "浅色": "Light",
     "深色": "Dark",
@@ -391,8 +415,7 @@ EN: dict[str, str] = {
     "Cloudflare": "Cloudflare",
     "云厂商": "Cloud provider",
     "{vendor}错误 {code}：{message}": "{vendor} error {code}: {message}",
-    "（提示：{hint}）": " (hint: {hint})",
-    "不支持暂停单条解析": "cannot disable a single record",
+    "{hint}（{vendor} · {code}）": "{hint} ({vendor} · {code})",
     "{provider}不支持暂停单条解析": "{provider} cannot disable a single record",
     "Cloudflare 不支持暂停单条解析，只能删除或改记录值":
         "Cloudflare cannot disable a single record; delete it or change its value",
@@ -450,7 +473,14 @@ EN: dict[str, str] = {
     "已存在相同的解析记录": "An identical record already exists",
     "记录不存在，可能已被删除": "The record does not exist; it may have been deleted",
     "记录类型不允许修改": "This record type cannot be modified",
-    "Cloudflare API Token": "Cloudflare API Token",
+    "连不上阿里云接口，请检查网络、代理或 API 地址":
+        "Cannot reach the Alibaba Cloud API — check the network, proxy or endpoint",
+    "连不上腾讯云接口，请检查网络、代理或 API 地址":
+        "Cannot reach the Tencent Cloud API — check the network, proxy or endpoint",
+    "连不上华为云接口，请检查网络、代理或 API 地址":
+        "Cannot reach the Huawei Cloud API — check the network, proxy or endpoint",
+    "连不上 Cloudflare 接口，请检查网络、代理或 API 地址":
+        "Cannot reach the Cloudflare API — check the network, proxy or endpoint",
     "阿里云（云解析 DNS）": "Alibaba Cloud (DNS)",
     "腾讯云（DNSPod）": "Tencent Cloud (DNSPod)",
     "华为云（DNS）": "Huawei Cloud (DNS)",
@@ -466,7 +496,6 @@ EN: dict[str, str] = {
     "无法解析响应": "cannot parse the response",
     "未知错误": "unknown error",
     "网络请求失败：{error}": "Network request failed: {error}",
-    "账号下没有域名 {domain}": "This account has no zone {domain}",
     "Cloudflare 账号里没有域名 {domain}": "This Cloudflare account has no zone {domain}",
     "华为云账号里没有域名 {domain}": "This Huawei Cloud account has no zone {domain}",
     "不支持的服务商：{provider}": "Unsupported provider: {provider}",

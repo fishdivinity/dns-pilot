@@ -1,11 +1,52 @@
-/* 云 DNS 管理器：在 qdarktheme 之上做少量点缀，保持深浅色都可读 */
+/* 云 DNS 管理器：在 qdarktheme 之上做少量点缀，保持深浅色都可读
+   颜色占位符 %MUTED% / %OK% / %WARN% / %DANGER% / %DONE% / %LINE% 由 theme.py 替换，
+   语义色的唯一来源在 dnsmanager/theme.py。 */
 
 /* 小节标题：比正文略小、加粗、偏灰，用来分组而不是抢标题的位置 */
 QLabel#section {
-    color: #8a8f98;
+    color: %MUTED%;
     font-size: 12px;
     font-weight: 600;
     padding-top: 2px;
+}
+
+/* 页面标题：整个界面只有每页开头那一行用 */
+QLabel#title {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+/* 次要说明文字：灰色，不抢正文视线 */
+QLabel#muted {
+    color: %MUTED%;
+}
+
+/* 登录状态：比正文重一点，颜色由 state 属性给 */
+QLabel#login_status {
+    font-weight: 600;
+}
+
+/* 状态栏右侧常驻的作者与版本 */
+QLabel#status_author {
+    color: %MUTED%;
+    padding-right: 8px;
+}
+
+/* 状态文字：建好控件后挂上 state 属性，颜色随语义变（见 ui/widgets.set_state） */
+QLabel[state="muted"] {
+    color: %MUTED%;
+}
+
+QLabel[state="ok"] {
+    color: %OK%;
+}
+
+QLabel[state="warn"] {
+    color: %WARN%;
+}
+
+QLabel[state="danger"] {
+    color: %DANGER%;
 }
 
 QPushButton {
@@ -24,9 +65,34 @@ QPushButton#primary:hover {
     background-color: #2f6fd8;
 }
 
+/* 次要动作（错误框里的「详情 / 复制详情」）：无边框蓝字，和实心主按钮区分开 */
+QPushButton#ghost {
+    border: none;
+    background: transparent;
+    color: #3b82f6;
+    padding: 5px 10px;
+}
+
+QPushButton#ghost:hover {
+    background-color: rgba(59, 130, 246, 0.12);
+    border-radius: 6px;
+}
+
+/* 图标按钮（如「复制完整域名」）：没有边框和底色，只留图案 */
+QPushButton#icon {
+    border: none;
+    background: transparent;
+    padding: 0;
+}
+
+QPushButton#icon:hover {
+    background-color: rgba(128, 128, 128, 0.18);
+    border-radius: 4px;
+}
+
 QPushButton#primary:disabled {
     background-color: rgba(59, 130, 246, 0.30);
-    color: #8a8f98;
+    color: %MUTED%;
 }
 
 QLineEdit, QComboBox {
@@ -34,8 +100,36 @@ QLineEdit, QComboBox {
     border-radius: 6px;
 }
 
+/* 表格不要上边框：圆角外框的弧线和表头灰底之间会夹出一条白缝，第一列和最后一列
+   顶部就有了白块。左右和下边框保留，和内部网格线同一种颜色。 */
 QTableWidget {
-    border-radius: 8px;
+    border: 1px solid %LINE%;
+    border-top: none;
+    background: transparent;
+}
+
+/* 表头分隔线用 margin 留 1px 缝、缝里填线色：这样和单元格网格线同宽同色。
+   用 border 画的话，150% 缩放下会比网格线细一像素。 */
+QTableView QHeaderView {
+    background-color: %LINE%;
+}
+
+QHeaderView::section:horizontal {
+    border-top: none;
+    margin-right: 1px;
+    border-right: none;
+}
+
+QHeaderView::section:horizontal:last {
+    margin-right: 0;
+}
+
+QHeaderView::section:horizontal:first {
+    border-top-left-radius: 8px;
+}
+
+QHeaderView::section:horizontal:last {
+    border-top-right-radius: 8px;
 }
 
 QHeaderView::section {
@@ -43,8 +137,63 @@ QHeaderView::section {
     font-weight: 600;
 }
 
-QTabBar::tab {
-    padding: 6px 16px;
+QTabBar::tab:top {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 14px;
+    margin: 6px 3px;
+}
+
+QTabBar::tab:top:selected {
+    background: rgba(59, 130, 246, 0.12);
+    border: none;
+}
+
+QTabBar::tab:top:hover:!selected {
+    background: rgba(128, 128, 128, 0.10);
+}
+
+/* 默认网格线是 #58595c 的深灰，白底上像 Excel 的黑框；换成和表头分隔线同一种颜色 */
+QTableView, QTableWidget {
+    gridline-color: %LINE%;
+}
+
+/* 表格按整行选中，悬停却只给一个格子加底色，看着像那一列的样式坏了 */
+QTableView::item:!selected:hover,
+QTableWidget::item:!selected:hover {
+    background: transparent;
+}
+
+/* 有选中行时 qdarktheme 会给表头套上强调色上边框，看着像多画了一条蓝线 */
+QHeaderView::section:horizontal:on,
+QHeaderView::section:vertical:on {
+    border-color: transparent;
+}
+
+/* 只读路径框只是为了方便复制，聚焦时不该像可编辑输入框那样泛蓝 */
+QLineEdit[readOnly="true"]:focus {
+    border: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+/* 勾选/单选悬停时 qdarktheme 会画一条 2px 蓝线，和控件本身没有关系 */
+QCheckBox:hover,
+QRadioButton:hover {
+    border-bottom: 2px solid transparent;
+}
+
+/* 计划表「选择」列里的勾选框没有文字，主题给文字留的 10px 左边距会把勾推偏 */
+QCheckBox#plan_check::indicator {
+    margin: 0;
+}
+
+/* 错误框里的原文区域：一行等宽、可滚动的灰底，和正文分开 */
+QPlainTextEdit#detail {
+    padding: 10px;
+    font-size: 12px;
+    background-color: rgba(128, 128, 128, 0.06);
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 6px;
 }
 
 QPlainTextEdit {

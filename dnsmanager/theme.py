@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 THEME_OPTIONS = [
@@ -9,7 +10,18 @@ THEME_OPTIONS = [
     ("light", "浅色"),
     ("dark", "深色"),
 ]
-THEME_LABELS = dict(THEME_OPTIONS)
+
+# 界面语义色：Python 侧（表格文字）直接引用，qss 侧用 %OK% 这类占位符在
+# load_qss() 里替换——同一个颜色只有这一处定义，改主题不用两头对照。
+MUTED = "#8a8f98"
+OK = "#1f9d55"
+WARN = "#b7791f"
+DANGER = "#c92a2a"
+DONE = "#0b7285"
+
+# 表格线：表头分隔线、单元格网格线、外框共用同一个颜色，避免同一条边界上出现
+# 「表头白、行内灰」两种线。深浅色各给一个，浅色下别太黑、深色下别太亮。
+LINES = {"light": "#cfd1d4", "dark": "#4a4d51"}
 
 
 def windows_app_light() -> bool | None:
@@ -54,13 +66,33 @@ def resolve_mode(setting: str) -> str:
     return "light" if system_light() else "dark"
 
 
-def load_qss() -> str:
+def load_qss(mode: str = "light") -> str:
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "style.qss")
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return fh.read()
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
     except Exception:
         return ""
+    tokens = {"%MUTED%": MUTED, "%OK%": OK, "%WARN%": WARN,
+              "%DANGER%": DANGER, "%DONE%": DONE,
+              "%LINE%": LINES.get(mode, LINES["light"])}
+    for token, value in tokens.items():
+        text = text.replace(token, value)
+    return text
+
+
+# 链接颜色按主题给：qdarktheme 不动 palette 的 Link，默认深蓝在深色背景上几乎看不见
+LINK_COLORS = {"light": "#0078d4", "dark": "#8ab4f7"}
+
+
+def _set_link_palette(app, mode: str) -> None:
+    from PyQt6.QtGui import QColor, QPalette
+
+    palette = app.palette()
+    link = QColor(LINK_COLORS[mode])
+    palette.setColor(QPalette.ColorRole.Link, link)
+    palette.setColor(QPalette.ColorRole.LinkVisited, link)
+    app.setPalette(palette)
 
 
 def apply_theme(app, setting: str) -> str:
@@ -82,5 +114,7 @@ def apply_theme(app, setting: str) -> str:
             base = qdarktheme.load_stylesheet(mode)
     except Exception:
         base = ""
-    app.setStyleSheet((base or "") + "\n" + load_qss())
+    with contextlib.suppress(Exception):
+        _set_link_palette(app, mode)
+    app.setStyleSheet((base or "") + "\n" + load_qss(mode))
     return mode
