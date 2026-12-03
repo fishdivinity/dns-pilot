@@ -12,14 +12,17 @@
 ## 发一版要做的事
 
 1. 改 `dnsmanager/__init__.py` 里的 `__version__`，并在 `CHANGELOG.md`、`CHANGELOG.en.md`
-   各加一条同样内容的记录（一节中文、一节英文）。
+   各加一条同样内容的记录（一节中文、一节英文）。日志里的版本多于 5 个时，
+   `python scripts/changelog_archive.py` 把最早的几节挪进 `docs/CHANGELOG-archive*.md`，
+   链接钉到那一版的 tag 上；要不要动由脚本判断，CI 的 `--check` 负责提醒。
 2. 从 [`docs/releases/TEMPLATE.md`](../../docs/releases/TEMPLATE.md) 复制出
    `docs/releases/vX.Y.Z.md`，填好中文与英文两半。
    缺这个文件工作流会直接失败，Release 正文不会退化成默认的 commit 列表。
-3. 本地跑一遍工作流会跑的三件事：
+3. 本地跑一遍工作流会跑的四件事：
 
    ```powershell
-   python -m pyflakes dnsmanager cloud_dns_manager.py
+   python -m ruff check .
+   python -m mypy
    python -m unittest discover -s tests -v
    $env:QT_QPA_PLATFORM="offscreen"; python scripts/smoke_gui.py
    ```
@@ -31,7 +34,7 @@
    git push origin vX.Y.Z
    ```
 
-工作流按顺序做：版本号与标签比对 → 检查发布说明存在 → 装依赖 → pyflakes → 单元测试
+工作流按顺序做：版本号与标签比对 → 检查发布说明存在 → 装依赖 → ruff → 类型检查 → 单元测试
 → 打单文件 exe → 打目录版 → 跑一次两个产物的 `--version` 冒烟 → 打 zip 与
 `SHA256SUMS.txt` → 把发布说明里的 `../../` 相对链接换成指向本标签的绝对地址 →
 创建或更新 Release 并上传三个附件。

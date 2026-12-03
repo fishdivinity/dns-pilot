@@ -48,7 +48,7 @@ jobs:
           }
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt pyflakes "pyinstaller==6.22.3"
+        run: python -m pip install -r requirements.txt ruff mypy "pyinstaller==6.22.3"
 
       # 打出来的 exe 里带的是 runner 上的解释器；把当时的确切版本留在日志里，
       # 以后要复现某个发布物时才有依据。
@@ -58,7 +58,10 @@ jobs:
           python -m pip list
 
       - name: Lint
-        run: python -m pyflakes dnsmanager cloud_dns_manager.py
+        run: python -m ruff check .
+
+      - name: Types
+        run: python -m mypy
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v

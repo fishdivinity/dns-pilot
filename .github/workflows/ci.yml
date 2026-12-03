@@ -21,7 +21,7 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt pyflakes
+        run: python -m pip install -r requirements.txt ruff mypy
 
       # 依赖写的是范围，workflow 里的 3.13 也会随 runner 更新——把实际用到的版本
       # 留在日志里，出问题时才知道当时跑的是什么。
@@ -30,17 +30,27 @@ jobs:
           python -VV
           python -m pip list
 
-      # pyflakes 只查「引用了不存在的名字」这类硬错误。历史上三次崩溃
-      # （ipaddress / time / 云厂商异常类未导入）都是它一眼能看出来的。
+      # 规则在 pyproject.toml 里：行宽、import 排序、pyupgrade、bugbear 等一起查。
+      # 历史上三次崩溃（ipaddress / time / 云厂商异常类未导入）属于 F 系列，
+      # 仍然在这一步被拦下。
       - name: Lint
-        run: python -m pyflakes dnsmanager cloud_dns_manager.py
+        run: python -m ruff check .
+
+      # 非严格模式，范围在 pyproject.toml 的 [tool.mypy] 里：只查 models / providers / config,
+      # 先拦住「参数或返回值对不上」这类错，不要求全量补注解。
+      - name: Types
+        run: python -m mypy
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+
+      # 更新日志只留最近 5 个版本，多余的进 docs/CHANGELOG-archive*.md。
+      # 这里只判断：要归档就红，改文件是本地一步 python scripts/changelog_archive.py。
+      - name: Changelog archive up to date
+        run: python scripts/changelog_archive.py --check
 
       # 单元测试不建界面，所以单独跑一次离屏冒烟，确认窗口与各对话框真能构造出来。
       - name: GUI smoke test (offscreen)
         env:
           QT_QPA_PLATFORM: offscreen
         run: python scripts/smoke_gui.py
-
