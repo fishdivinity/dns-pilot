@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Optional
+from typing import ClassVar
 from urllib.parse import urlparse
 
 import requests
@@ -21,7 +21,8 @@ API_VERSION = "2021-03-23"
 
 class TencentError(ProviderError):
     vendor = "腾讯云"
-    HINTS = {
+    HINTS: ClassVar[dict[str, str]] = {
+        "NetworkError": "连不上腾讯云接口，请检查网络、代理或 API 地址",
         "AuthFailure.SecretIdNotFound": "SecretId 不存在或已被禁用",
         "AuthFailure.InvalidSecretId": "SecretId 格式不对，不是腾讯云 API 密钥",
         "AuthFailure.SignatureFailure": "签名不匹配：SecretKey 填错了",
@@ -47,12 +48,12 @@ class TencentError(ProviderError):
                 or self.http_status >= 500)
 
 
-def line_to_label(line: Optional[str]) -> str:
+def line_to_label(line: str | None) -> str:
     name = str(line or "").strip()
     return "默认" if name in ("", "Default", "默认", "default") else name
 
 
-def line_from_label(line: Optional[str]) -> str:
+def line_from_label(line: str | None) -> str:
     name = str(line or "").strip()
     return "默认" if name in ("", "default", "Default", "默认") else name
 
@@ -72,6 +73,7 @@ class TencentDNS:
         self.host = urlparse(self.endpoint).netloc or "dnspod.tencentcloudapi.com"
         self.timeout = timeout
         self.session = requests.Session()
+        self.attempts = 3  # 正式操作最多试 3 次；测试连接会临时调成 1，快速失败
 
     def _authorization(self, payload_json: str, timestamp: int) -> str:
         service = "dnspod"
@@ -96,10 +98,10 @@ class TencentDNS:
         return (f"TC3-HMAC-SHA256 Credential={self.secret_id}/{scope}, "
                 f"SignedHeaders={signed_headers}, Signature={signature}")
 
-    def _request(self, action: str, payload: Optional[dict] = None) -> dict:
+    def _request(self, action: str, payload: dict | None = None) -> dict:
         payload_json = json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":"))
-        last_error: Optional[Exception] = None
-        for attempt in range(3):
+        last_error: Exception | None = None
+        for attempt in range(self.attempts):
             timestamp = int(time.time())
             headers = {
                 "Authorization": self._authorization(payload_json, timestamp),
@@ -122,7 +124,7 @@ class TencentDNS:
                 last_error = TencentError(f"HTTP{response.status_code}",
                                           (response.text or "")[:200] or t("服务端错误"),
                                           http_status=response.status_code)
-                if attempt < 2:
+                if attempt < self.attempts - 1:
                     time.sleep(0.8 * (attempt + 1))
                     continue
                 raise last_error
@@ -138,7 +140,7 @@ class TencentDNS:
             if error:
                 err = TencentError(error.get("Code", ""), error.get("Message", ""),
                                    body.get("RequestId", ""), response.status_code)
-                if err.retryable and attempt < 2:
+                if err.retryable and attempt < self.attempts - 1:
                     last_error = err
                     time.sleep(0.8 * (attempt + 1))
                     continue
@@ -191,7 +193,7 @@ class TencentDNS:
         return records
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> str:
         payload = {
             "Domain": domain,
@@ -207,7 +209,7 @@ class TencentDNS:
         return str(body.get("RecordId", ""))
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> None:
         payload = {
             "Domain": domain,
@@ -249,14 +251,15 @@ class TencentProvider(DnsProvider):
         return self.client.describe_records(domain)
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> str:
         return self.client.create_record(domain, rr, rtype, value, ttl=ttl,
                                          priority=priority, line=line)
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      line: str = "默认") -> None:
+                      ttl: int = 600, priority: int | None = None,
+                      line: str = "默认", extra: dict | None = None) -> None:
+        # 腾讯云的记录没有需要原样带回的额外属性，extra 只用于对齐接口
         self.client.modify_record(record_id, domain, rr, rtype, value, ttl=ttl,
                                   priority=priority, line=line)
 

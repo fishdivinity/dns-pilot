@@ -12,8 +12,6 @@ PROVIDER_LABELS = {
     "cloudflare": "Cloudflare",
 }
 
-PROVIDER_ORDER = ["aliyun", "tencent", "huawei", "cloudflare"]
-
 
 def make_provider(account) -> DnsProvider:
     provider = account.provider
@@ -32,5 +30,10 @@ def make_provider(account) -> DnsProvider:
     raise ProviderError("UnknownProvider", t("不支持的服务商：{provider}", provider=provider))
 
 
-__all__ = ["PROVIDER_LABELS", "PROVIDER_ORDER", "make_provider",
-           "DnsProvider", "ProviderError", "USER_AGENT"]
+__all__ = [
+    "PROVIDER_LABELS",
+    "USER_AGENT",
+    "DnsProvider",
+    "ProviderError",
+    "make_provider",
+]

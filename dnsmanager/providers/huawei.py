@@ -6,21 +6,22 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Optional
+from typing import ClassVar
 from urllib.parse import quote, urlparse
 
 import requests
 
 from ..i18n import t
 from ..models import DNSRecord
-from .base import USER_AGENT, DnsProvider, ProviderError
+from .base import USER_AGENT, DnsProvider, ProviderError, UnsupportedError
 
 DEFAULT_ENDPOINT = "https://dns.myhuaweicloud.com"
 
 
 class HuaweiError(ProviderError):
     vendor = "华为云"
-    HINTS = {
+    HINTS: ClassVar[dict[str, str]] = {
+        "NetworkError": "连不上华为云接口，请检查网络、代理或 API 地址",
         "APIGW.0301": "AK/SK 不正确，或签名校验失败",
         "APIGW.0302": "AK/SK 不正确",
         "APIGW.0308": "请求签名已过期，请校准系统时间",
@@ -53,6 +54,7 @@ class HuaweiDNS:
         self.host = urlparse(self.endpoint).netloc or "dns.myhuaweicloud.com"
         self.timeout = timeout
         self.session = requests.Session()
+        self.attempts = 3  # 正式操作最多试 3 次；测试连接会临时调成 1，快速失败
 
     def _headers(self, method: str, path: str, query: dict, body: str) -> dict:
         x_sdk_date = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -81,8 +83,8 @@ class HuaweiDNS:
                               f"SignedHeaders={signed_headers}, Signature={signature}"),
         }
 
-    def _request(self, method: str, path: str, query: Optional[dict] = None,
-                 payload: Optional[dict] = None) -> dict:
+    def _request(self, method: str, path: str, query: dict | None = None,
+                 payload: dict | None = None) -> dict:
         query = query or {}
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) if payload else ""
         url = f"{self.endpoint}{path}"
@@ -91,8 +93,8 @@ class HuaweiDNS:
                 f"{quote(str(k), safe='~')}={quote(str(v), safe='~')}"
                 for k, v in sorted(query.items()))
 
-        last_error: Optional[Exception] = None
-        for attempt in range(3):
+        last_error: Exception | None = None
+        for attempt in range(self.attempts):
             headers = self._headers(method, path, query, body)
             try:
                 response = self.session.request(method, url, data=body.encode("utf-8"),
@@ -109,10 +111,11 @@ class HuaweiDNS:
             if response.status_code < 300:
                 return data
             code = str(data.get("error_code") or data.get("code") or f"HTTP{response.status_code}")
-            message = data.get("error_msg") or data.get("message") or response.reason or t("未知错误")
+            message = (data.get("error_msg") or data.get("message")
+                       or response.reason or t("未知错误"))
             error = HuaweiError(code, message, str(data.get("request_id", "")),
                                 response.status_code)
-            if error.retryable and attempt < 2:
+            if error.retryable and attempt < self.attempts - 1:
                 last_error = error
                 time.sleep(0.8 * (attempt + 1))
                 continue
@@ -179,8 +182,8 @@ class HuaweiDNS:
         return records
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      cache: Optional[dict] = None) -> str:
+                      ttl: int = 600, priority: int | None = None,
+                      cache: dict | None = None) -> str:
         cache = cache if cache is not None else {}
         zone = self.zone_id(domain, cache)
         fqdn = domain if rr == "@" else f"{rr}.{domain}"
@@ -194,8 +197,8 @@ class HuaweiDNS:
         return str(data.get("id", ""))
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      cache: Optional[dict] = None) -> None:
+                      ttl: int = 600, priority: int | None = None,
+                      cache: dict | None = None) -> None:
         cache = cache if cache is not None else {}
         zone = self.zone_id(domain, cache)
         payload = {
@@ -204,7 +207,15 @@ class HuaweiDNS:
         }
         self._request("PUT", f"/v2/zones/{zone}/recordsets/{record_id}", payload=payload)
 
-    def delete_record(self, domain: str, record_id: str, cache: Optional[dict] = None) -> None:
+    def record_values(self, domain: str, record_id: str,
+                      cache: dict | None = None) -> list[str]:
+        """单独读一条记录集的值，不为了看一眼而拉整个 zone 的分页。"""
+        cache = cache if cache is not None else {}
+        zone = self.zone_id(domain, cache)
+        data = self._request("GET", f"/v2/zones/{zone}/recordsets/{record_id}")
+        return [str(value) for value in data.get("records") or []]
+
+    def delete_record(self, domain: str, record_id: str, cache: dict | None = None) -> None:
         cache = cache if cache is not None else {}
         zone = self.zone_id(domain, cache)
         self._request("DELETE", f"/v2/zones/{zone}/recordsets/{record_id}")
@@ -224,7 +235,7 @@ def split_value(rtype: str, value: str):
     return None, value
 
 
-def to_huawei_value(rtype: str, value: str, priority: Optional[int]) -> str:
+def to_huawei_value(rtype: str, value: str, priority: int | None) -> str:
     rtype = str(rtype or "").upper()
     value = value.strip()
     if rtype == "MX":
@@ -255,19 +266,22 @@ class HuaweiProvider(DnsProvider):
         return self.client.list_records(domain, self._zones)
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> str:
         return self.client.create_record(domain, rr, rtype, value, ttl=ttl,
                                          priority=priority, cache=self._zones)
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      line: str = "默认") -> None:
-        current = next((r for r in self.client.list_records(domain, self._zones)
-                        if r.record_id == record_id), None)
-        if current is not None and len(current.extra.get("values") or []) > 1:
-            raise HuaweiError("Unsupported",
-                              t("该记录集里有多条值，为避免覆盖其它值，请到华为云控制台修改"))
+                      ttl: int = 600, priority: int | None = None,
+                      line: str = "默认", extra: dict | None = None) -> None:
+        # 记录集里有多条值时，按行写回只会保住当前这一条，其余值被静默冲掉。
+        # extra 由列表结果带下来时直接用，省掉一次网络往返；没带就现查一条。
+        values = [str(v) for v in (extra or {}).get("values") or []]
+        if not values:
+            values = self.client.record_values(domain, record_id, cache=self._zones)
+        if len(values) > 1:
+            raise UnsupportedError(
+                t("该记录集里有多条值，为避免覆盖其它值，请到华为云控制台修改"))
         self.client.modify_record(record_id, domain, rr, rtype, value, ttl=ttl,
                                   priority=priority, cache=self._zones)
 
@@ -275,4 +289,4 @@ class HuaweiProvider(DnsProvider):
         self.client.delete_record(domain, record_id, cache=self._zones)
 
     def set_enabled(self, record_id: str, domain: str, enable: bool) -> None:
-        raise HuaweiError("Unsupported", t("华为云不支持暂停单条解析，只能删除或改记录值"))
+        raise UnsupportedError(t("华为云不支持暂停单条解析，只能删除或改记录值"))

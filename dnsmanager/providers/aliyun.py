@@ -7,13 +7,13 @@ import hashlib
 import hmac
 import time
 import uuid
-from typing import Optional
+from typing import ClassVar
 from urllib.parse import quote
 
 import requests
 
 from ..i18n import t
-from ..models import (ALIYUN_LABEL_BY_LINE, ALIYUN_LINE_BY_LABEL, DNSRecord)
+from ..models import ALIYUN_LABEL_BY_LINE, ALIYUN_LINE_BY_LABEL, DNSRecord
 from .base import USER_AGENT, DnsProvider, ProviderError
 
 API_VERSION = "2015-01-09"
@@ -22,7 +22,8 @@ DEFAULT_ENDPOINT = "https://alidns.aliyuncs.com/"
 
 class AliyunError(ProviderError):
     vendor = "阿里云"
-    HINTS = {
+    HINTS: ClassVar[dict[str, str]] = {
+        "NetworkError": "连不上阿里云接口，请检查网络、代理或 API 地址",
         "InvalidAccessKeyId.NotFound": "AccessKey ID 不存在，请确认没有填错或被删除",
         "SignatureDoesNotMatch": "签名不匹配：AccessKey Secret 填错了",
         "Forbidden.RAM": "该 AccessKey 无云解析权限，请给 RAM 用户授予 AliyunDNSFullAccess",
@@ -47,12 +48,12 @@ def _pe(value: str) -> str:
     return quote(str(value), safe="~").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
 
 
-def line_to_label(line: Optional[str]) -> str:
+def line_to_label(line: str | None) -> str:
     code = str(line or "default").strip()
     return ALIYUN_LABEL_BY_LINE.get(code, code)
 
 
-def line_from_label(line: Optional[str]) -> str:
+def line_from_label(line: str | None) -> str:
     label = str(line or "默认").strip()
     return ALIYUN_LINE_BY_LABEL.get(label, label)
 
@@ -72,8 +73,9 @@ class AliyunDNS:
         self.endpoint = endpoint.strip().rstrip("/") + "/"
         self.timeout = timeout
         self.session = requests.Session()
+        self.attempts = 3  # 正式操作最多试 3 次；测试连接会临时调成 1，快速失败
 
-    def _request(self, action: str, params: Optional[dict] = None) -> dict:
+    def _request(self, action: str, params: dict | None = None) -> dict:
         merged = {
             "AccessKeyId": self.key_id,
             "Action": action,
@@ -95,8 +97,8 @@ class AliyunDNS:
         signature = base64.b64encode(digest).decode("ascii")
         url = f"{self.endpoint}?{canonical}&Signature={_pe(signature)}"
 
-        last_error: Optional[Exception] = None
-        for attempt in range(3):
+        last_error: Exception | None = None
+        for attempt in range(self.attempts):
             try:
                 response = self.session.get(url, timeout=self.timeout,
                                             headers={"User-Agent": USER_AGENT})
@@ -109,7 +111,7 @@ class AliyunDNS:
                 last_error = AliyunError(f"HTTP{response.status_code}",
                                          (response.text or "")[:200] or t("服务端错误"),
                                          http_status=response.status_code)
-                if attempt < 2:
+                if attempt < self.attempts - 1:
                     time.sleep(0.8 * (attempt + 1))
                     continue
                 raise last_error
@@ -126,7 +128,7 @@ class AliyunDNS:
             error = AliyunError(payload.get("Code") or f"HTTP{response.status_code}",
                                 payload.get("Message") or response.reason or t("未知错误"),
                                 payload.get("RequestId", ""), response.status_code)
-            if error.retryable and attempt < 2:
+            if error.retryable and attempt < self.attempts - 1:
                 last_error = error
                 time.sleep(0.8 * (attempt + 1))
                 continue
@@ -174,7 +176,7 @@ class AliyunDNS:
         return records
 
     def add_record(self, domain: str, rr: str, rtype: str, value: str,
-                   ttl: int = 600, priority: Optional[int] = None,
+                   ttl: int = 600, priority: int | None = None,
                    line: str = "默认") -> str:
         params = {
             "DomainName": domain,
@@ -190,7 +192,7 @@ class AliyunDNS:
         return str(data.get("RecordId", ""))
 
     def update_record(self, record_id: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> None:
         params = {
             "RecordId": record_id,
@@ -228,14 +230,15 @@ class AliyunProvider(DnsProvider):
         return self.client.describe_records(domain)
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> str:
         return self.client.add_record(domain, rr, rtype, value, ttl=ttl,
                                       priority=priority, line=line)
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      line: str = "默认") -> None:
+                      ttl: int = 600, priority: int | None = None,
+                      line: str = "默认", extra: dict | None = None) -> None:
+        # 阿里云的记录没有需要原样带回的额外属性，extra 只用于对齐接口
         self.client.update_record(record_id, rr, rtype, value, ttl=ttl,
                                   priority=priority, line=line)
 

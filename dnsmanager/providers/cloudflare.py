@@ -3,20 +3,21 @@
 from __future__ import annotations
 
 import time
-from typing import Optional
+from typing import ClassVar
 
 import requests
 
 from ..i18n import t
 from ..models import DNSRecord
-from .base import USER_AGENT, DnsProvider, ProviderError
+from .base import USER_AGENT, DnsProvider, ProviderError, UnsupportedError
 
 DEFAULT_ENDPOINT = "https://api.cloudflare.com/client/v4"
 
 
 class CloudflareError(ProviderError):
     vendor = "Cloudflare"
-    HINTS = {
+    HINTS: ClassVar[dict[str, str]] = {
+        "NetworkError": "连不上 Cloudflare 接口，请检查网络、代理或 API 地址",
         "10000": "API Token 无效，或没有 Zone/DNS 的读取权限",
         "9109": "API Token 无效",
         "81057": "已存在相同的解析记录",
@@ -41,13 +42,14 @@ class CloudflareDNS:
         self.endpoint = (endpoint or DEFAULT_ENDPOINT).strip().rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
+        self.attempts = 3  # 正式操作最多试 3 次；测试连接会临时调成 1，快速失败
 
-    def _request(self, method: str, path: str, payload: Optional[dict] = None,
-                 params: Optional[dict] = None) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None,
+                 params: dict | None = None) -> dict:
         url = f"{self.endpoint}{path}"
         headers = {"Authorization": f"Bearer {self.token}", "User-Agent": USER_AGENT}
-        last_error: Optional[Exception] = None
-        for attempt in range(3):
+        last_error: Exception | None = None
+        for attempt in range(self.attempts):
             try:
                 response = self.session.request(method, url, json=payload, params=params,
                                                 headers=headers, timeout=self.timeout)
@@ -69,8 +71,9 @@ class CloudflareDNS:
             errors = data.get("errors") or []
             code = str(errors[0].get("code")) if errors else f"HTTP{response.status_code}"
             message = errors[0].get("message") if errors else response.reason or t("未知错误")
-            error = CloudflareError(code, message or t("未知错误"), http_status=response.status_code)
-            if error.retryable and attempt < 2:
+            error = CloudflareError(code, message or t("未知错误"),
+                                    http_status=response.status_code)
+            if error.retryable and attempt < self.attempts - 1:
                 last_error = error
                 time.sleep(0.8 * (attempt + 1))
                 continue
@@ -81,11 +84,15 @@ class CloudflareDNS:
         raise CloudflareError("NetworkError", t("网络请求失败：{error}", error=last_error))
 
     # -- 业务 -------------------------------------------------------------
-    def zone_id(self, domain: str) -> str:
+    def zone_id(self, domain: str, cache: dict) -> str:
+        """域名 → zone id；同一个账号里查过一次就记住，迁移上百条时只查一次。"""
+        if domain in cache:
+            return cache[domain]
         data = self._request("GET", "/zones", params={"name": domain, "per_page": 50})
         for zone in data.get("result") or []:
             if zone.get("name", "").lower() == domain.lower():
-                return str(zone.get("id", ""))
+                cache[domain] = str(zone.get("id", ""))
+                return cache[domain]
         raise CloudflareError("ZoneNotFound",
                               t("Cloudflare 账号里没有域名 {domain}", domain=domain))
 
@@ -102,8 +109,8 @@ class CloudflareDNS:
             page += 1
         return sorted({n for n in names if n})
 
-    def list_records(self, domain: str) -> list[DNSRecord]:
-        zone = self.zone_id(domain)
+    def list_records(self, domain: str, cache: dict) -> list[DNSRecord]:
+        zone = self.zone_id(domain, cache)
         records: list[DNSRecord] = []
         page = 1
         while True:
@@ -134,7 +141,7 @@ class CloudflareDNS:
         return records
 
     def _payload(self, rr: str, rtype: str, value: str, ttl: int,
-                 priority: Optional[int], proxied: bool) -> dict:
+                 priority: int | None, proxied: bool) -> dict:
         payload = {
             "type": rtype,
             "name": rr,
@@ -147,24 +154,28 @@ class CloudflareDNS:
         return payload
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      line: str = "默认") -> str:
-        zone = self.zone_id(domain)
+                      ttl: int = 600, priority: int | None = None,
+                      line: str = "默认", cache: dict | None = None) -> str:
+        cache = cache if cache is not None else {}
+        zone = self.zone_id(domain, cache)
         payload = self._payload(rr, rtype, value, ttl, priority, False)
         payload["name"] = domain if rr == "@" else f"{rr}.{domain}"
         data = self._request("POST", f"/zones/{zone}/dns_records", payload)
         return str((data.get("result") or {}).get("id", ""))
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      line: str = "默认", proxied: bool = False) -> None:
-        zone = self.zone_id(domain)
+                      ttl: int = 600, priority: int | None = None,
+                      line: str = "默认", proxied: bool = False,
+                      cache: dict | None = None) -> None:
+        cache = cache if cache is not None else {}
+        zone = self.zone_id(domain, cache)
         payload = self._payload(rr, rtype, value, ttl, priority, proxied)
         payload["name"] = domain if rr == "@" else f"{rr}.{domain}"
         self._request("PUT", f"/zones/{zone}/dns_records/{record_id}", payload)
 
-    def delete_record(self, domain: str, record_id: str) -> None:
-        zone = self.zone_id(domain)
+    def delete_record(self, domain: str, record_id: str, cache: dict | None = None) -> None:
+        cache = cache if cache is not None else {}
+        zone = self.zone_id(domain, cache)
         self._request("DELETE", f"/zones/{zone}/dns_records/{record_id}")
 
 
@@ -177,33 +188,32 @@ class CloudflareProvider(DnsProvider):
     def __init__(self, account):
         super().__init__(account)
         self.client = CloudflareDNS(account.key_id, account.endpoint or DEFAULT_ENDPOINT)
-        self._proxied: dict[str, bool] = {}
+        self._zones: dict[str, str] = {}
 
     def list_domains(self) -> list[str]:
         return self.client.list_domains()
 
     def list_records(self, domain: str) -> list[DNSRecord]:
-        records = self.client.list_records(domain)
-        for record in records:
-            self._proxied[record.record_id] = bool(record.extra.get("proxied"))
-        return records
+        return self.client.list_records(domain, self._zones)
 
     def create_record(self, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
+                      ttl: int = 600, priority: int | None = None,
                       line: str = "默认") -> str:
         return self.client.create_record(domain, rr, rtype, value, ttl=ttl,
-                                         priority=priority)
+                                         priority=priority, cache=self._zones)
 
     def modify_record(self, record_id: str, domain: str, rr: str, rtype: str, value: str,
-                      ttl: int = 600, priority: Optional[int] = None,
-                      line: str = "默认") -> None:
-        proxied = self._proxied.get(record_id, False)
+                      ttl: int = 600, priority: int | None = None,
+                      line: str = "默认", extra: dict | None = None) -> None:
+        # 橙色云跟着记录本身走：从列表读到的 record.extra 里有这一位，
+        # 不带 extra 的旧调用方只能按「不代理」写回，那是明确的默认值而不是猜的
+        proxied = bool((extra or {}).get("proxied"))
         self.client.modify_record(record_id, domain, rr, rtype, value, ttl=ttl,
-                                  priority=priority, proxied=proxied)
+                                  priority=priority, proxied=proxied, cache=self._zones)
 
     def remove_record(self, record_id: str, domain: str) -> None:
-        self.client.delete_record(domain, record_id)
+        self.client.delete_record(domain, record_id, cache=self._zones)
 
     def set_enabled(self, record_id: str, domain: str, enable: bool) -> None:
-        raise CloudflareError("Unsupported",
-                              t("Cloudflare 不支持暂停单条解析，只能删除或改记录值"))
+        raise UnsupportedError(
+            t("Cloudflare 不支持暂停单条解析，只能删除或改记录值"))

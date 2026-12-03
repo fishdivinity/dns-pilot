@@ -4,11 +4,14 @@
 """
 
 import unittest
+from typing import ClassVar
+from unittest import mock
 
+from dnsmanager.models import Account
 from dnsmanager.providers.aliyun import _pe, line_from_label, line_to_label
-from dnsmanager.providers.base import ProviderError
-from dnsmanager.providers.cloudflare import CloudflareDNS
-from dnsmanager.providers.huawei import split_value, to_huawei_value
+from dnsmanager.providers.base import ErrorText, ProviderError, UnsupportedError
+from dnsmanager.providers.cloudflare import CloudflareDNS, CloudflareProvider
+from dnsmanager.providers.huawei import HuaweiProvider, split_value, to_huawei_value
 from dnsmanager.providers.tencent import TencentDNS
 from dnsmanager.providers.tencent import line_from_label as tencent_line_from_label
 
@@ -72,16 +75,89 @@ class CloudflarePayloadTest(unittest.TestCase):
         self.assertEqual(payload["ttl"], 600)
 
 
+class CloudflareProviderTest(unittest.TestCase):
+    def test_proxied_comes_from_the_record_not_a_side_cache(self):
+        provider = CloudflareProvider(Account(id="a1", provider="cloudflare",
+                                              label="CF", key_id="token"))
+        with mock.patch.object(provider.client, "modify_record") as modify:
+            provider.modify_record("r1", "example.com", "www", "A", "1.1.1.1",
+                                   extra={"proxied": True})
+        self.assertTrue(modify.call_args.kwargs["proxied"])
+        # 不带 extra 时是明确的默认值（灰色云），而不是从别处的缓存里猜
+        with mock.patch.object(provider.client, "modify_record") as modify:
+            provider.modify_record("r1", "example.com", "www", "A", "1.1.1.1")
+        self.assertFalse(modify.call_args.kwargs["proxied"])
+
+
+class HuaweiProviderTest(unittest.TestCase):
+    """改一条记录不该先拉整个 zone 的分页（那会让批量改 TTL 变成 O(n²) 请求）。"""
+
+    def setUp(self):
+        self.provider = HuaweiProvider(Account(id="a1", provider="huawei", label="华为",
+                                               key_id="ak", secret="sk"))
+
+    def test_multi_value_recordset_is_refused(self):
+        with mock.patch.object(self.provider.client, "record_values") as record_values, \
+                mock.patch.object(self.provider.client, "modify_record") as modify, \
+                self.assertRaises(UnsupportedError):
+            self.provider.modify_record("r1", "example.com", "www", "A", "1.1.1.1",
+                                        extra={"values": ["1.1.1.1", "2.2.2.2"]})
+        record_values.assert_not_called()
+        modify.assert_not_called()
+
+    def test_extra_avoids_an_extra_request(self):
+        with mock.patch.object(self.provider.client, "record_values") as record_values, \
+                mock.patch.object(self.provider.client, "modify_record") as modify:
+            self.provider.modify_record("r1", "example.com", "www", "A", "1.1.1.1",
+                                        extra={"values": ["1.1.1.1"]})
+        record_values.assert_not_called()
+        modify.assert_called_once()
+
+    def test_without_extra_only_that_recordset_is_read(self):
+        with mock.patch.object(self.provider.client, "record_values",
+                               return_value=["1.1.1.1"]) as record_values, \
+                mock.patch.object(self.provider.client, "modify_record"):
+            self.provider.modify_record("r1", "example.com", "www", "A", "1.1.1.1")
+        record_values.assert_called_once_with("example.com", "r1", cache=self.provider._zones)
+
+
 class ProviderErrorTest(unittest.TestCase):
-    def test_friendly_text_uses_hints(self):
+    def test_hint_replaces_the_raw_vendor_message(self):
         class Demo(ProviderError):
             vendor = "演示云"
-            HINTS = {"Demo.Code": "换个密钥试试"}
+            HINTS: ClassVar[dict[str, str]] = {"Demo.Code": "换个密钥试试"}
 
-        error = Demo("Demo.Code", "原始消息")
-        self.assertIn("演示云错误 Demo.Code：原始消息", error.friendly())
-        self.assertIn("换个密钥试试", error.friendly())
-        self.assertEqual(str(error), error.friendly())
+        # 厂商原文可能是几百字符的签名串，有处理办法时不该再把它摊给用户
+        error = Demo("Demo.Code", "原始消息" * 100)
+        text = error.friendly()
+        self.assertIn("换个密钥试试", text)
+        self.assertIn("Demo.Code", text)
+        self.assertNotIn("原始消息", text)
+        self.assertEqual(str(error), text)
+
+    def test_unknown_code_keeps_the_short_message(self):
+        error = ProviderError("Unknown", "原始消息")
+        self.assertIn("原始消息", error.friendly())
+
+    def test_long_unknown_message_is_clipped(self):
+        error = ProviderError("Unknown", "很长的原文" * 200)
+        text = error.friendly()
+        self.assertLess(len(text), 300)
+        self.assertTrue(text.endswith("…"))
+
+    def test_detail_keeps_the_full_vendor_text(self):
+        error = ProviderError("Some.Code", "完整原文" * 50,
+                              request_id="req-1", http_status=400)
+        detail = error.detail()
+        self.assertIn("完整原文", detail)
+        self.assertIn("Some.Code", detail)
+        self.assertIn("RequestId: req-1", detail)
+        self.assertIn("HTTP 400", detail)
+
+    def test_error_text_carries_its_detail(self):
+        text = ErrorText("摘要", "原文")
+        self.assertEqual(text, "摘要")
+        self.assertEqual(text.detail, "原文")
 
     def test_retryable_follows_http_status(self):
         self.assertTrue(ProviderError("x", "y", http_status=503).retryable)
