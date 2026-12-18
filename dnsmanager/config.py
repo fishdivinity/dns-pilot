@@ -258,7 +258,7 @@ def load_config() -> dict:
     if not raw:
         raw = _migrate_legacy()
         migrated = bool(raw)
-    config = {
+    config: dict = {
         "accounts": [_raw_to_account(item) for item in raw.get("accounts", [])],
         "overwrite": bool(raw.get("overwrite", True)),
         "source": raw.get("source", "") or "",
