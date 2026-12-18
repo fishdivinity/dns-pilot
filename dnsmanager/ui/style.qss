@@ -196,6 +196,14 @@ QPlainTextEdit#detail {
     border-radius: 6px;
 }
 
+/* 悬停提示：贴近系统提示框的圆角与内边距；长内容由 widgets.wrap_tooltip 折行，
+   否则一行到底会横向拉出屏幕 */
+QToolTip {
+    padding: 6px 8px;
+    border: 1px solid %LINE%;
+    border-radius: 6px;
+}
+
 QPlainTextEdit {
     border-radius: 8px;
 }

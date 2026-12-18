@@ -102,8 +102,10 @@ class ManagePage(QWidget):
         self.disable_button.clicked.connect(lambda: window.set_selected_status(False))
         self.batch_ttl_button = QPushButton(t("批量改 TTL"))
         self.batch_ttl_button.clicked.connect(window.batch_update_ttl)
+        self.verify_button = QPushButton(t("校验解析"))
+        self.verify_button.clicked.connect(window.verify_records)
         self.buttons = [self.edit_button, self.delete_button, self.enable_button,
-                        self.disable_button, self.batch_ttl_button]
+                        self.disable_button, self.batch_ttl_button, self.verify_button]
         for button in self.buttons:
             button.setEnabled(False)
 
@@ -116,6 +118,7 @@ class ManagePage(QWidget):
         buttons.addWidget(self.disable_button)
         buttons.addSpacing(16)
         buttons.addWidget(self.batch_ttl_button)
+        buttons.addWidget(self.verify_button)
         buttons.addStretch(1)
 
         self.status = StatusLabel("请先在「账号」页点「一键登录」", state="muted")

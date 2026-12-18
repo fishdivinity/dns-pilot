@@ -165,6 +165,30 @@ def break_long_words(text: str, width: int = 40) -> str:
     return " ".join(words)
 
 
+def wrap_tooltip(text: str, width: int = 64) -> str:
+    """把长文本折成多行再当悬停提示：纯文本提示框自己不会换行。
+
+    一行到底的提示框碰到长异常原文、签名串会横向拉出屏幕，左侧永远看不见。
+    这里按固定宽度硬折行（没有空格的串也断），提示框就固定在屏幕里；接近右边缘
+    时 QToolTip 会自己翻到光标左侧。
+    """
+    lines: list[str] = []
+    for paragraph in str(text or "").splitlines() or [""]:
+        line = ""
+        for word in paragraph.split(" "):
+            chunks = [word[i:i + width] for i in range(0, len(word), width)] or [""]
+            for chunk in chunks:
+                if not line:
+                    line = chunk
+                elif len(line) + 1 + len(chunk) <= width:
+                    line += " " + chunk
+                else:
+                    lines.append(line)
+                    line = chunk
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def icon_button(tooltip: str, icon: QIcon) -> QPushButton:
     """24×24 的纯图标按钮（如「复制完整域名」），样式由 QPushButton#icon 决定。"""
     button = QPushButton()

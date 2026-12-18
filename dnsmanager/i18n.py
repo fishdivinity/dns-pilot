@@ -248,6 +248,7 @@ EN: dict[str, str] = {
     "TTL 取值范围为 1-86400 秒（免费版实际最小 600）":
         "TTL must be 1–86400 seconds (free plans allow 600 at the smallest)",
     "MX 优先级需为 1-65535 的整数": "MX priority must be a whole number from 1 to 65535",
+    "Null MX（记录值为 .）的优先级必须为 0": "A Null MX (value .) must use priority 0",
 
     # 关于
     "支持阿里云、腾讯云、华为云、Cloudflare 的跨账号、跨服务商解析管理。":
@@ -385,6 +386,169 @@ EN: dict[str, str] = {
         "TTL of {changed}/{total} records set to {ttl} s",
     "正在把 {count} 条记录的 TTL 改为 {ttl} 秒…":
         "Setting the TTL of {count} records to {ttl} s…",
+
+    # 解析校验
+    "校验解析": "Verify DNS",
+    "解析校验": "DNS verification",
+    "请先选中要校验的记录（可多选）。":
+        "Select the records to verify first (multi-select works).",
+    "正在查询…（{done}/{total}）": "Checking… ({done}/{total})",
+    "校验失败": "Verification failed",
+    "重新校验": "Check again",
+    "复制结果": "Copy result",
+    "记录": "Record",
+    "解析器": "Resolver",
+    "返回的值": "Answer",
+    "生效": "Resolves",
+    "已代理": "Proxied",
+    "不符": "Mismatch",
+    "无记录": "No record",
+    "已暂停": "Disabled",
+    "等待查询": "Pending",
+    "提示": "Note",
+    "问题": "Problem",
+    "配置检查": "Config check",
+    "另有 {count} 处配置问题，见表格「配置检查」行。":
+        "{count} more config problems — see the \"Config check\" rows.",
+    "根域名不能用 CNAME，多数解析商会忽略这条记录":
+        "A CNAME on the zone apex is ignored by most providers",
+    "同一主机记录上还有 {types}，CNAME 不能与其它类型共存":
+        "This name also has {types}; a CNAME cannot coexist with other types",
+    "记录值是空的": "The value is empty",
+    "记录值 {value} 不是合法的 IP 地址": "The value {value} is not a valid IP address",
+    "记录值 {value} 不像一个域名": "The value {value} does not look like a hostname",
+    "已代理，不直接比对源站值": "Proxied; not compared directly with the origin value",
+    "校验已取消": "Verification cancelled",
+    "「{host}」只配了 {lines} 线路，没有默认线路，其它网络会解析不到":
+        "\"{host}\" only has the {lines} line and no default line; other networks "
+        "will not resolve it",
+    "解析正常：{total} 条记录都查到了期望的值。":
+        "All {total} records resolve to the expected values.",
+    "解析正常：{total} 条记录都查到了期望的值（{failed} 次查询没响应）。":
+        "All {total} records resolve to the expected values ({failed} queries got no reply).",
+    "解析正常：{ok} 条记录查到了期望的值，另有 {paused} 条已暂停。":
+        "Resolves OK: {ok} records returned the expected values; {paused} more are disabled.",
+    "解析正常：{ok} 条记录查到了期望的值，另有 {paused} 条已暂停"
+    "（{failed} 次查询没响应）。":
+        "Resolves OK: {ok} records returned the expected values; {paused} more are disabled "
+        "({failed} queries got no reply).",
+    "解析正常：{total} 条记录都能解析（其中 {proxied} 条解析器结果来自已代理记录，未比对源站值）。":
+        "Resolves OK: all {total} records resolve ({proxied} resolver results come from "
+        "proxied records and were not compared with origin values).",
+    "解析正常：{total} 条记录都能解析（其中 {proxied} 条解析器结果来自已代理记录，未比对源站值；"
+    "{failed} 次查询没响应）。":
+        "Resolves OK: all {total} records resolve ({proxied} resolver results come from "
+        "proxied records and were not compared with origin values; {failed} queries got no reply).",
+    "解析正常：{ok} 条记录通过校验，另有 {paused} 条已暂停（其中 {proxied} 条解析器结果"
+    "来自已代理记录，未比对源站值）。":
+        "Resolves OK: {ok} records passed verification; {paused} more are disabled "
+        "({proxied} resolver results come from proxied records and were not compared with "
+        "origin values).",
+    "解析正常：{ok} 条记录通过校验，另有 {paused} 条已暂停（其中 {proxied} 条解析器结果"
+    "来自已代理记录，未比对源站值；{failed} 次查询没响应）。":
+        "Resolves OK: {ok} records passed verification; {paused} more are disabled "
+        "({proxied} resolver results come from proxied records and were not compared with "
+        "origin values; {failed} queries got no reply).",
+    "查询失败：{total} 条记录都没拿到回答或可用结果，请展开表格查看原因。":
+        "Verification failed: none of the {total} records returned an answer or usable "
+        "result — expand the table to see why.",
+    "有 {count} 条记录没拿到回答或可用结果，请展开表格查看原因。":
+        "{count} records got no answer or usable result — expand the table to see why.",
+    "选中的记录都已暂停，解析不出来是正常的。":
+        "All selected records are disabled, so nothing resolving is expected.",
+    "有 {count} 条记录查不到。若域名 NS 不在这个服务商，写入不会生效。":
+        "{count} records cannot be found. If the zone's NS is not at this provider, "
+        "writes will never take effect.",
+    "有 {count} 条记录的返回值与记录不一致，常被同名的其它记录或线路覆盖。":
+        "{count} records resolve to a different value — often another record with the "
+        "same name, or a routing line overriding it.",
+    "部分解析器已返回新值，其余结果还不一致（多为旧缓存），等旧 TTL 过期后再校验。":
+        "Some resolvers already return the new value while others still differ "
+        "(usually a stale cache) — check again after the old TTL expires.",
+    "域名 NS：{servers}。若这些 NS 不属于该服务商，改记录不会生效。":
+        "Zone NS: {servers}. If these NS are not the provider's, record changes never "
+        "take effect.",
+    "「已代理」的记录开启了 Cloudflare 代理，返回的是边缘地址，不与记录里填的源站值比对。":
+        "Records marked \"Proxied\" use Cloudflare's proxy and return edge addresses, so "
+        "they are not compared with the origin value in the record.",
+    "阿里云公共 DNS": "AliDNS",
+    "腾讯云公共 DNS": "DNSPod",
+    "114 DNS": "114 DNS",
+    "Google DNS": "Google DNS",
+    "Cloudflare DNS": "Cloudflare DNS",
+    "广东电信 DNS": "Guangdong Telecom DNS",
+    "北京联通 DNS": "Beijing Unicom DNS",
+    "江苏移动 DNS": "Jiangsu Mobile DNS",
+    "百度公共 DNS": "Baidu Public DNS",
+    "CNNIC SDNS": "CNNIC SDNS",
+    "火山引擎公共 DNS": "Volcano Engine Public DNS",
+    "山东电信 DNS": "Shandong Telecom DNS",
+    "山西电信 DNS": "Shanxi Telecom DNS",
+    "启用": "On",
+    "地址": "Address",
+    "角色": "Role",
+    "参考": "Reference",
+    "基准": "Baseline",
+    "补测这些": "Test these too",
+    "建议补测：{names}": "Suggested additional resolvers: {names}",
+    "所选记录的「{lines}」线路没有对应解析器，可在设置里添加自定义解析器。":
+        "No resolver matches the {lines} line(s) of the selected records; "
+        "add a custom resolver in Settings.",
+    "添加自定义解析器": "Add custom resolver",
+    "编辑自定义解析器": "Edit custom resolver",
+    "如：家里宽带的 DNS": "e.g. Home broadband DNS",
+    "如：202.96.128.86": "e.g. 202.96.128.86",
+    "留空则只走 UDP 查询": "Leave empty to use UDP only",
+    "只作参考（不计入上面的结论）": "Reference only (do not count towards the verdict)",
+    "线路用于「建议补测」：测哪条线路的记录，就会优先推荐对应线路的解析器。"
+    "DoH 可以留空，留空只走 UDP 查询。":
+        "The line drives \"Suggested additional resolvers\": records tested on a line "
+        "suggest resolvers for that line. DoH can be left empty to use UDP only.",
+    "IPv4 地址": "IPv4 address",
+    "DoH 地址（可选）": "DoH URL (optional)",
+    "添加自定义…": "Add custom…",
+    "编辑所选…": "Edit selected…",
+    "删除所选": "Delete selected",
+    "勾选的解析器会用于解析校验，至少要保留一个「基准」解析器。":
+        "Checked resolvers are used for DNS verification; keep at least one Baseline resolver.",
+    "删除自定义解析器": "Delete custom resolver",
+    "确定删除自定义解析器「{name}」吗？": "Delete the custom resolver \"{name}\"?",
+    "名称不能为空": "Name cannot be empty",
+    "该地址已在解析器列表中": "That address is already in the resolver list",
+    "需要保留基准解析器": "Keep a baseline resolver",
+    "至少要启用一个「基准」解析器，否则无法判断解析是否正常。":
+        "Enable at least one Baseline resolver, otherwise the verdict cannot be determined.",
+    "请输入合法的 IPv4 地址，例如 1.2.3.4": "Enter a valid IPv4 address, e.g. 1.2.3.4",
+    "DoH 地址需为 https:// 开头的完整地址":
+        "The DoH URL must be a full address starting with https://",
+    "DoH：{url}": "DoH: {url}",
+    "官方来源：{url}": "Official source: {url}",
+    "灰字的解析器是运营商 DNS（省级部署、会劫持不存在的域名），结果只作参考，不计入上面的结论。":
+        "Grey resolvers are ISP DNS servers (deployed per province, and they hijack "
+        "nonexistent names); their results are reference only and do not count towards "
+        "the verdict above.",
+    "域名格式不对：{name}": "Malformed domain name: {name}",
+    "不支持校验 {type} 类型": "Cannot verify records of type {type}",
+    "响应内容无法解析": "The DNS response could not be parsed",
+    "查询超时（{address}）": "Timed out ({address})",
+    "系统代理 {proxy} 连不上，HTTPS 查询无法进行":
+        "Cannot reach the system proxy {proxy}; the HTTPS query cannot run",
+    "HTTPS 查询超时（{label}）": "HTTPS query timed out ({label})",
+    "HTTPS 查询繁忙（{label}），请稍后重试":
+        "HTTPS checking is busy ({label}); try again shortly",
+    "HTTPS 握手失败（{label}），代理规则可能把它走了直连":
+        "HTTPS handshake failed ({label}); the proxy rules may be sending it direct",
+    "HTTPS 查询失败（{label}）：{message}": "HTTPS query failed ({label}): {message}",
+    "HTTPS 查询失败（{label}）：HTTP {status}": "HTTPS query failed ({label}): HTTP {status}",
+    "连不上解析器 {address}：{message}": "Cannot reach the resolver {address}: {message}",
+    "查询失败（rcode {rcode}）": "Query failed (rcode {rcode})",
+    "域名不存在（NXDOMAIN）": "Domain does not exist (NXDOMAIN)",
+    "没有该类型的记录": "No record of this type",
+    "记录已暂停": "The record is disabled",
+    "格式错误（FORMERR）": "Format error (FORMERR)",
+    "服务器故障（SERVFAIL）": "Server failure (SERVFAIL)",
+    "不支持的操作（NOTIMP）": "Not implemented (NOTIMP)",
+    "解析器拒绝（REFUSED）": "Refused by the resolver (REFUSED)",
     "用法：python cloud_dns_manager.py [--version] [--help]":
         "Usage: python cloud_dns_manager.py [--version] [--help]",
     "不带参数时打开图形界面。": "With no arguments, opens the graphical interface.",

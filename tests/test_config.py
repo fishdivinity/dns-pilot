@@ -82,6 +82,16 @@ class SaveLoadTest(ConfigTestBase):
         self.assertEqual(loaded["accounts"][0].secret, "secret-value")
         self.assertEqual(loaded["accounts"][0].label, "主号")
 
+    def test_resolvers_setting_roundtrips(self):
+        payload = {
+            "enabled": ["223.5.5.5", "10.0.0.53"],
+            "custom": [{"label": "家里宽带的 DNS", "address": "10.0.0.53",
+                        "doh": "", "reference": True, "line": "电信"}],
+        }
+        config.save_config({"accounts": [], "resolvers": payload})
+        loaded = config.load_config()
+        self.assertEqual(loaded["resolvers"], payload)
+
     def test_saved_file_does_not_contain_plaintext_secret(self):
         config.save_config({"accounts": [Account(id="a1", provider="aliyun", label="主号",
                                                  key_id="AKID1234567890",

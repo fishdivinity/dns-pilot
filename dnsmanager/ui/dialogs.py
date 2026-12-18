@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import ClassVar
+from urllib.parse import urlparse
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -33,7 +37,16 @@ from PyQt6.QtWidgets import (
 )
 
 from .. import __author__, __license__, __url__, __version__
+from ..checkrules import (
+    BUILTIN_RESOLVERS,
+    RESOLVERS,
+    Resolver,
+    ResolverSettings,
+    canonical_line,
+    recommend_resolvers,
+)
 from ..config import APP_TITLE, app_dir, appdata_dir, config_path
+from ..dnscheck import CheckResult, Report
 from ..i18n import LANGUAGES, t
 from ..models import (
     LINE_LABELS,
@@ -57,15 +70,35 @@ from .form import (
     section_label,
     title_label,
 )
-from .widgets import break_long_words, icon_button, set_state, ui_icon
+from .widgets import (
+    COLOR_ADD,
+    COLOR_FAIL,
+    COLOR_SKIP,
+    COLOR_UPDATE,
+    break_long_words,
+    cell,
+    icon_button,
+    make_table,
+    set_state,
+    ui_icon,
+    wrap_tooltip,
+)
 from .worker import Worker
 
 # 账号「测试连接」用的超时：只试一次，比正式操作的 20 秒 × 3 次短得多
 TEST_TIMEOUT = 8
 
-# 账号对话框的「测试连接」可能在对话框关掉之后才返回，这里拿住线程引用，
-# 等它自己结束再放手，避免半路被回收。
-_TEST_WORKERS: set[Worker] = set()
+# 对话框里临时起的线程（测试连接、重新校验）可能在对话框关掉之后才返回，
+# 这里拿住引用，等它自己结束再放手，避免半路被回收
+_DIALOG_WORKERS: set[Worker] = set()
+
+
+def _start_background_worker(worker: Worker) -> None:
+    """起一个不挂在对话框上的线程，跑完自己释放。"""
+    worker.finished.connect(worker.deleteLater)
+    _DIALOG_WORKERS.add(worker)
+    worker.finished.connect(lambda: _DIALOG_WORKERS.discard(worker))
+    worker.start()
 
 
 class ErrorDialog(QDialog):
@@ -169,6 +202,520 @@ def show_error(parent, title: str, summary: str, detail: str = "") -> None:
 
 
 # ---------------------------------------------------------------------------
+# 解析校验结果
+# ---------------------------------------------------------------------------
+_STATUS_TEXT = {
+    "ok": "生效",
+    "proxied": "已代理",
+    "mismatch": "不符",
+    "missing": "无记录",
+    "error": "查询失败",
+    "paused": "已暂停",
+    "pending": "等待查询",
+    "warn": "提示",
+    "bad": "问题",
+}
+_STATUS_COLOR = {
+    "ok": COLOR_ADD,
+    "proxied": COLOR_UPDATE,
+    "mismatch": COLOR_FAIL,
+    "missing": COLOR_UPDATE,
+    "error": COLOR_SKIP,
+    "paused": COLOR_SKIP,
+    "pending": COLOR_SKIP,
+    "warn": COLOR_UPDATE,
+    "bad": COLOR_FAIL,
+}
+# 点状态列排序时按「越严重越靠前」排，而不是按翻译后的文字比大小
+_STATUS_ORDER = {"bad": 0, "error": 1, "mismatch": 2, "missing": 3,
+                 "warn": 4, "paused": 5, "proxied": 6, "pending": 7, "ok": 8}
+
+
+@dataclass
+class _Slot:
+    """表格里的一行：一条记录 × 一个解析器，或者一条离线检查。"""
+
+    uid: int
+    record: DNSRecord
+    resolver: Resolver | None = None
+    result: CheckResult | None = None
+
+
+class VerifyDialog(QDialog):
+    """解析校验结果：每条记录在每个公共解析器上分别查到了什么。
+
+    窗口先弹出来、表格先摆满「等待查询」，查到一条填一条——批量时几十条记录全查
+    完要好几秒，等齐了再弹，用户会以为程序卡住了。
+
+    汇总不写「通过 / 失败」两个词。刚改完记录时缓存里还是旧值，那不是故障；
+    反过来，返回值跟记录不一样也不一定是配错了——线路、CNAME 展开都可能让它
+    看起来「不一致」。所以只说现状，以及下一步该看哪里。
+    """
+
+    WIDTH = 820
+    # 排序状态下每条结果都要挪行，合并这么久的多次结果再一次重画
+    RENDER_DELAY_MS = 80
+
+    # 工作线程里查到一条就发一次；Qt 会把它排到界面线程执行，控件只在主线程碰
+    row_ready = pyqtSignal(object)
+    progress_ready = pyqtSignal(int, int)
+
+    def __init__(self, parent, records: list[DNSRecord],
+                 run: Callable[[Callable[[CheckResult], None],
+                                Callable[[int, int], None],
+                                threading.Event], Report],
+                 resolvers=RESOLVERS):
+        super().__init__(parent)
+        self.records = records
+        self.resolvers = tuple(resolvers)
+        self._run = run
+        self.report: Report | None = None
+        self._worker: Worker | None = None
+        self._cancel = threading.Event()
+        # 表格的数据比控件活得久：排序、重画都从这份 slot 列表重建，控件只是投影
+        self._slots: list[_Slot] = []
+        # 当前表格顺序（合并后的记录仍按行展开成一条条 slot），复制结果用它
+        self._rows: list[_Slot] = []
+        self._pending: dict[tuple[int, str], _Slot] = {}
+        self._row_of: dict[int, int] = {}
+        self._uid = 0
+        self._sort_col = -1          # -1 表示不排序，按「记录 → 解析器」的固定顺序
+        self._sort_asc = True
+        self._dirty = False
+        self.setWindowTitle(t("解析校验"))
+
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.summary.setFixedWidth(self.WIDTH)
+        self.summary.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+        # 图例与 NS：灰字、只在有话说时出现。NS 只有在结论不对时才有解释力；
+        # 运营商解析器只要在列里就必须先解释灰字，否则用户不知道那几行为什么不算数。
+        self.note = hint_label("")
+        self.note.setWordWrap(True)
+        self.note.setFixedWidth(self.WIDTH)
+        self.note.setVisible(False)
+
+        # 推荐补测：按所选记录的线路提示没在本次清单里的内置解析器，点按钮才加进本次校验。
+        self._suggested: list[Resolver] = []
+        self.suggest_label = hint_label("")
+        self.suggest_button = QPushButton(t("补测这些"))
+        self.suggest_button.clicked.connect(self._add_suggested)
+        self.suggest_bar = QWidget()
+        suggest_layout = QHBoxLayout(self.suggest_bar)
+        suggest_layout.setContentsMargins(0, 0, 0, 0)
+        suggest_layout.setSpacing(10)
+        suggest_layout.addWidget(self.suggest_label, 1)
+        suggest_layout.addWidget(self.suggest_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.suggest_bar.setVisible(False)
+
+        self.table = make_table(
+            [t("记录"), t("类型"), t("解析器"), t("状态"), t("返回的值"), "TTL"],
+            [190, 55, 175, 75, 300, 55], stretch_col=4)
+        header = self.table.horizontalHeader()
+        # 一开始是不排序的（「记录 → 解析器」的固定顺序），所以先不显示排序箭头
+        header.setSortIndicatorShown(False)
+        header.setToolTip(t("点击列标题排序，再点一次切换升序/降序"))
+        header.sectionClicked.connect(self._on_header_clicked)
+
+        self.recheck_button = QPushButton(t("重新校验"))
+        self.recheck_button.clicked.connect(self.start)
+        self.copy_button = QPushButton(t("复制结果"))
+        self.copy_button.setObjectName("ghost")
+        self.copy_button.clicked.connect(self._copy_result)
+        self._copy_reset = QTimer(self)
+        self._copy_reset.setSingleShot(True)
+        self._copy_reset.setInterval(1200)
+        self._copy_reset.timeout.connect(lambda: self.copy_button.setText(t("复制结果")))
+        close_button = QPushButton(t("关闭"))
+        close_button.setObjectName("primary")
+        close_button.setDefault(True)
+        close_button.clicked.connect(self.accept)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(10)
+        footer.addWidget(self.recheck_button)
+        footer.addStretch(1)
+        footer.addWidget(self.copy_button)
+        footer.addWidget(close_button)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(DIALOG_MARGIN, DIALOG_MARGIN, DIALOG_MARGIN, DIALOG_MARGIN)
+        layout.setSpacing(SECTION_SPACING)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.note)
+        layout.addWidget(self.suggest_bar)
+        layout.addWidget(self.table, 1)
+        layout.addLayout(footer)
+
+        self.row_ready.connect(self._on_row)
+        self.progress_ready.connect(self._on_progress)
+        self.finished.connect(self._cancel_work)
+
+        # 排序状态下每条结果都要挪行；合并 80ms 内的多条，别让整表一秒重画十几遍
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(self.RENDER_DELAY_MS)
+        self._render_timer.timeout.connect(self._flush_render)
+
+    # -- 查询 --------------------------------------------------------------
+    def _cancel_work(self, *_args: object) -> None:
+        """对话框关掉后通知后台任务停手：已排队的查询不再发出。"""
+        self._cancel.set()
+
+    def start(self) -> None:
+        """先摆满「等待查询」的行再起线程；重新校验走同一条路。"""
+        if self._worker is not None and self._worker.isRunning():
+            return
+        self._cancel = threading.Event()
+        self.recheck_button.setEnabled(False)
+        self._slots.clear()
+        self._rows.clear()
+        self._pending.clear()
+        self._row_of.clear()
+        self._dirty = False
+        self._uid = 0
+        for record in self.records:
+            for resolver in self.resolvers:
+                self._uid += 1
+                slot = _Slot(self._uid, record, resolver)
+                self._slots.append(slot)
+                self._pending[(id(record), resolver.address)] = slot
+        self._render()
+        self.note.setVisible(False)
+        self.note.setText("")
+        self._suggested = []
+        self.suggest_bar.setVisible(False)
+        self.summary.setText(t("正在查询…（{done}/{total}）", done=0, total=len(self._slots)))
+        set_state(self.summary, "muted")
+
+        def job(_log, _progress):
+            return self._run(self.row_ready.emit, self.progress_ready.emit, self._cancel)
+
+        worker = Worker(job)
+        worker.done.connect(self._on_finished)
+        worker.failed.connect(self._on_failed)
+        self._worker = worker
+        _start_background_worker(worker)
+
+    def _on_row(self, item: CheckResult) -> None:
+        slot = self._slot_for(item)
+        slot.result = item
+        row = self._row_of.get(slot.uid)
+        if self._sort_col < 0 and row is not None:
+            # 记录列是合并的、每一行早就在表里，这里只重画这条结果自己的几个格子
+            self._paint_slot(row, slot)
+            return
+        # 排序状态下顺序会变，离线检查还会给某条记录新增一行，交给整表重画
+        self._dirty = True
+        self._render_timer.start()
+
+    def _slot_for(self, item: CheckResult) -> _Slot:
+        """按「记录 + 解析器」找预建的 slot；离线检查没有分析器，现攒一个。"""
+        if item.resolver is not None:
+            slot = self._pending.pop((id(item.record), item.resolver.address), None)
+            if slot is not None:
+                return slot
+        self._uid += 1
+        slot = _Slot(self._uid, item.record, item.resolver)
+        self._slots.append(slot)
+        return slot
+
+    def _on_progress(self, done: int, total: int) -> None:
+        self.summary.setText(t("正在查询…（{done}/{total}）", done=done, total=total))
+
+    def _on_finished(self, report: Report) -> None:
+        self._worker = None
+        self.recheck_button.setEnabled(True)
+        if self._cancel.is_set():
+            return
+        self.report = report
+        self._dirty = False
+        self._render()
+        text, state = self._summary(report)
+        self.summary.setText(text)
+        set_state(self.summary, state)
+        note = self._note_text(report, state)
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
+        self._update_suggestions()
+
+    def _on_failed(self, message) -> None:
+        self._worker = None
+        self.recheck_button.setEnabled(True)
+        if self._cancel.is_set():
+            return
+        self.summary.setText(t("校验失败"))
+        set_state(self.summary, "danger")
+        # 对话框已经关掉时结果没人看，别再弹一个盖在别处的框
+        if self.isVisible():
+            show_error(self, t("校验失败"), str(message), getattr(message, "detail", ""))
+
+    # -- 结论 --------------------------------------------------------------
+    def _summary(self, report: Report) -> tuple[str, str]:
+        text, state = self._verdict_text(report)
+        if report.rules:
+            text += "\n" + t("另有 {count} 处配置问题，见表格「配置检查」行。",
+                             count=len(report.rules))
+            if state == "ok":
+                # 解析都通了，但配置有隐患，不能给一个绿灯让用户以为万事大吉
+                state = "warn"
+        return text, state
+
+    def _note_text(self, report: Report, state: str) -> str:
+        """结论下面的灰字：先解释灰字解析器，再提醒 NS 位置。"""
+        parts = []
+        if any(resolver.reference for resolver in self.resolvers):
+            parts.append(t("灰字的解析器是运营商 DNS（省级部署、会劫持不存在的域名），"
+                           "结果只作参考，不计入上面的结论。"))
+        if report.nameservers and state != "ok":
+            parts.append(t("域名 NS：{servers}。若这些 NS 不属于该服务商，改记录不会生效。",
+                           servers="、".join(report.nameservers)))
+        if any(item.status == "proxied" for item in report.results):
+            parts.append(t("「已代理」的记录开启了 Cloudflare 代理，返回的是边缘地址，"
+                           "不与记录里填的源站值比对。"))
+        return "\n".join(parts)
+
+    def _update_suggestions(self) -> None:
+        """按所选记录的线路，提示这次没测到的内置解析器；只给建议，不自动改清单。"""
+        lines = list(dict.fromkeys(canonical_line(record.line) for record in self.records))
+        suggested = recommend_resolvers(lines, self.resolvers)
+        self._suggested = suggested
+        known_lines = ({resolver.line for resolver in BUILTIN_RESOLVERS}
+                       | {resolver.line for resolver in self.resolvers}
+                       | {resolver.line for resolver in suggested})
+        missing = [line for line in lines if line not in known_lines and line != "默认"]
+        parts = []
+        if suggested:
+            parts.append(t("建议补测：{names}",
+                           names="、".join(t(resolver.label) for resolver in suggested)))
+        if missing:
+            parts.append(t("所选记录的「{lines}」线路没有对应解析器，可在设置里添加自定义解析器。",
+                           lines="、".join(t(line) for line in missing)))
+        text = "\n".join(parts)
+        self.suggest_label.setText(text)
+        self.suggest_button.setVisible(bool(suggested))
+        self.suggest_bar.setVisible(bool(text))
+
+    def _add_suggested(self) -> None:
+        """把建议的解析器加进本次校验（不改设置），然后重新查一遍。"""
+        if not self._suggested:
+            return
+        if self._worker is not None and self._worker.isRunning():
+            return
+        existing = {resolver.address for resolver in self.resolvers}
+        additions = tuple(resolver for resolver in self._suggested
+                          if resolver.address not in existing)
+        if not additions:
+            return
+        self.resolvers = self.resolvers + additions
+        self.start()
+
+    def _verdict_text(self, report: Report) -> tuple[str, str]:
+        """一句话结论 + 状态色；顺序按「越严重越先说」。"""
+        counts = report.counts()
+        total = len(report.records)
+        ok = counts.get("ok", 0)
+        paused = counts.get("paused", 0)
+        error = counts.get("error", 0)
+        proxied = sum(1 for item in report.results
+                      if item.status == "proxied"
+                      and (item.resolver is None or not item.resolver.reference))
+        if counts.get("ok") == total:
+            if proxied:
+                if report.failed_queries:
+                    return t("解析正常：{total} 条记录都能解析（其中 {proxied} 条解析器结果"
+                             "来自已代理记录，未比对源站值；{failed} 次查询没响应）。",
+                             total=total, proxied=proxied,
+                             failed=report.failed_queries), "ok"
+                return t("解析正常：{total} 条记录都能解析（其中 {proxied} 条解析器结果"
+                         "来自已代理记录，未比对源站值）。",
+                         total=total, proxied=proxied), "ok"
+            # 有解析器没回话时要说一声：结论只覆盖答应过的那几个
+            if report.failed_queries:
+                return t("解析正常：{total} 条记录都查到了期望的值（{failed} 次查询没响应）。",
+                         total=total, failed=report.failed_queries), "ok"
+            return t("解析正常：{total} 条记录都查到了期望的值。", total=total), "ok"
+        if ok and ok + paused == total:
+            if proxied:
+                if report.failed_queries:
+                    return t("解析正常：{ok} 条记录通过校验，另有 {paused} 条已暂停"
+                             "（其中 {proxied} 条解析器结果来自已代理记录，未比对源站值；"
+                             "{failed} 次查询没响应）。",
+                             ok=ok, paused=paused, proxied=proxied,
+                             failed=report.failed_queries), "ok"
+                return t("解析正常：{ok} 条记录通过校验，另有 {paused} 条已暂停"
+                         "（其中 {proxied} 条解析器结果来自已代理记录，未比对源站值）。",
+                         ok=ok, paused=paused, proxied=proxied), "ok"
+            # 暂停不是解析不一致，不能跟着落到下面的旧缓存警告
+            if report.failed_queries:
+                return t("解析正常：{ok} 条记录查到了期望的值，另有 {paused} 条已暂停"
+                         "（{failed} 次查询没响应）。",
+                         ok=ok, paused=paused, failed=report.failed_queries), "ok"
+            return t("解析正常：{ok} 条记录查到了期望的值，另有 {paused} 条已暂停。",
+                     ok=ok, paused=paused), "ok"
+        if error == total:
+            return t("查询失败：{total} 条记录都没拿到回答或可用结果，请展开表格查看原因。",
+                     total=total), "danger"
+        if paused == total:
+            return t("选中的记录都已暂停，解析不出来是正常的。"), "muted"
+        if counts.get("missing"):
+            return t("有 {count} 条记录查不到。若域名 NS 不在这个服务商，写入不会生效。",
+                     count=counts["missing"]), "danger"
+        if counts.get("mismatch"):
+            return t("有 {count} 条记录的返回值与记录不一致，常被同名的其它记录或线路覆盖。",
+                     count=counts["mismatch"]), "danger"
+        if error:
+            return t("有 {count} 条记录没拿到回答或可用结果，请展开表格查看原因。",
+                     count=error), "danger"
+        # 不写「已生效 x/y 条」：这里数的是「整条记录在每个解析器上都对」的记录数，
+        # 表格里却是一行一个解析器，两个数对不上会让人以为工具在瞎报
+        return t("部分解析器已返回新值，其余结果还不一致（多为旧缓存），"
+                 "等旧 TTL 过期后再校验。"), "warn"
+
+    def _resize_table(self) -> None:
+        """按行数长高，最多露到一屏；再多就滚动。"""
+        rows = self.table.rowCount()
+        self.table.setMinimumHeight(min(max(26 * rows + 44, 160), 560))
+
+    # -- 表格 --------------------------------------------------------------
+    def _groups(self) -> list[list[_Slot]]:
+        """按记录分块：同一条记录的解析器行、离线检查行挨在一起，记录名只写一次。"""
+        groups: dict[int, list[_Slot]] = {}
+        for slot in self._slots:
+            groups.setdefault(id(slot.record), []).append(slot)
+        return list(groups.values())
+
+    def _render(self) -> None:
+        """从 slot 列表重建整张表；排序以记录为单位，块内再按所点列排。
+
+        合并了记录列就必须整块一起动：一行一行排会把这个记录的几行拆散，
+        表格上会出现好几段同名的合并格。
+        """
+        groups = self._groups()
+        if self._sort_col >= 0:
+            groups = [sorted(group, key=self._sort_key, reverse=not self._sort_asc)
+                      for group in groups]
+            groups.sort(key=lambda group: min(self._sort_key(slot) for slot in group),
+                        reverse=not self._sort_asc)
+        table = self.table
+        scroll = table.verticalScrollBar().value()
+        table.setUpdatesEnabled(False)
+        table.clearSpans()
+        table.setRowCount(0)
+        self._row_of.clear()
+        self._rows = [slot for group in groups for slot in group]
+        row = 0
+        for group in groups:
+            start = row
+            for index, slot in enumerate(group):
+                table.insertRow(row)
+                if index == 0:
+                    table.setItem(row, 0, cell(slot.record.fqdn))
+                    table.setItem(row, 1, cell(slot.record.rtype, center=True))
+                self._paint_slot(row, slot)
+                self._row_of[slot.uid] = row
+                row += 1
+            if len(group) > 1:
+                table.setSpan(start, 0, len(group), 1)
+                table.setSpan(start, 1, len(group), 1)
+        table.setUpdatesEnabled(True)
+        self._resize_table()
+        table.verticalScrollBar().setValue(scroll)
+
+    def _paint_slot(self, row: int, slot: _Slot) -> None:
+        table = self.table
+        reference = slot.resolver is not None and slot.resolver.reference
+        table.setItem(row, 2, cell(self._slot_resolver_text(slot),
+                                   color=COLOR_SKIP if reference else None))
+        item = slot.result
+        if item is None:
+            table.setItem(row, 3, cell(t(_STATUS_TEXT["pending"]),
+                                       color=COLOR_SKIP, center=True))
+            table.setItem(row, 4, cell("-"))
+            table.setItem(row, 5, cell("-", center=True))
+            return
+        table.setItem(row, 3, cell(t(_STATUS_TEXT.get(item.status, item.status)),
+                                   color=_STATUS_COLOR.get(item.status, COLOR_SKIP),
+                                   center=True))
+        # 长值会被列宽截断成「…」，悬停能看全；报错原文往往就是被截的那一段
+        value = cell(item.display)
+        value.setToolTip(wrap_tooltip(item.display))
+        table.setItem(row, 4, value)
+        table.setItem(row, 5, cell(str(item.ttl) if item.values else "-", center=True))
+
+    def _slot_resolver_text(self, slot: _Slot) -> str:
+        """解析器名 + 这条路是 UDP 还是 HTTPS；离线检查没有解析器。"""
+        if slot.resolver is None:
+            return t("配置检查")
+        name = t(slot.resolver.label)
+        if slot.result is not None and slot.result.transport == "doh":
+            name += " · HTTPS"
+        return name
+
+    def _sort_key(self, slot: _Slot):
+        """点哪一列就按哪一列排；状态列按「问题在前」的严重度排，不按文字。"""
+        item = slot.result
+        column = self._sort_col
+        if column == 0:
+            return slot.record.fqdn.lower()
+        if column == 1:
+            return slot.record.rtype.lower()
+        if column == 2:
+            return self._slot_resolver_text(slot).lower()
+        if column == 3:
+            return _STATUS_ORDER.get(item.status if item else "pending", 99)
+        if column == 4:
+            return (item.display if item else "").lower()
+        if column == 5:
+            return item.ttl if item and item.values else -1
+        return slot.uid
+
+    def _on_header_clicked(self, column: int) -> None:
+        if column == self._sort_col:
+            self._sort_asc = not self._sort_asc
+        else:
+            self._sort_col = column
+            self._sort_asc = True
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(
+            column,
+            Qt.SortOrder.AscendingOrder if self._sort_asc else Qt.SortOrder.DescendingOrder)
+        self._render()
+
+    def _flush_render(self) -> None:
+        if self._dirty:
+            self._dirty = False
+            self._render()
+
+    def _copy_result(self) -> None:
+        """拷走的永远是表里现在的内容，查询进行中也能用。
+
+        按 slot 顺序读，不从格子读：记录列是合并的，只有每块第一行有文字。
+        """
+        lines = [self.windowTitle(), "", self.summary.text()]
+        if self.note.text():
+            lines.append(self.note.text())
+        for slot in self._rows:
+            item = slot.result
+            lines.append("\t".join([
+                slot.record.fqdn,
+                slot.record.rtype,
+                self._slot_resolver_text(slot),
+                t(_STATUS_TEXT.get(item.status, item.status)) if item
+                else t(_STATUS_TEXT["pending"]),
+                item.display if item else "-",
+                str(item.ttl) if item and item.values else "-",
+            ]))
+        QApplication.clipboard().setText("\n".join(lines))
+        self.copy_button.setText(t("已复制"))
+        self._copy_reset.start()
+
+
+
+# ---------------------------------------------------------------------------
 # 记录编辑对话框
 # ---------------------------------------------------------------------------
 class RecordDialog(QDialog):
@@ -203,7 +750,8 @@ class RecordDialog(QDialog):
         # 免得一行行长短不齐（原来这里是 QSpinBox，定宽后反而像个空格子）
         self.priority_combo.addItems(["10", "5", "20", "30", "50"])
         self.priority_combo.setCurrentText(
-            str(record.priority) if record and record.priority else "10")
+            str(record.priority) if record and record.priority is not None
+            else ("0" if record and str(record.value or "").strip() == "." else "10"))
         self.line_combo = QComboBox()
         self.line_combo.setEditable(False)
         for line in LINE_LABELS:
@@ -369,6 +917,10 @@ class RecordDialog(QDialog):
             priority = int(self.priority_combo.currentText().strip())
         except ValueError:
             raise ValueError(t("MX 优先级需为 1-65535 的整数")) from None
+        if self.value_edit.text().strip() == ".":
+            if priority != 0:
+                raise ValueError(t("Null MX（记录值为 .）的优先级必须为 0"))
+            return
         if not 1 <= priority <= 65535:
             raise ValueError(t("MX 优先级需为 1-65535 的整数"))
 
@@ -555,11 +1107,8 @@ class AccountDialog(QDialog):
         worker = Worker(job)
         worker.done.connect(self._on_test_passed)
         worker.failed.connect(self._on_test_failed)
-        worker.finished.connect(worker.deleteLater)
-        _TEST_WORKERS.add(worker)
-        worker.finished.connect(lambda: _TEST_WORKERS.discard(worker))
         self._test_worker = worker
-        worker.start()
+        _start_background_worker(worker)
 
     def _finish_test(self) -> None:
         self._test_worker = None
@@ -605,8 +1154,96 @@ class AccountDialog(QDialog):
         }
 
 
+class CustomResolverDialog(QDialog):
+    """添加或编辑一个自定义解析器。
+
+    自定义解析器不写进内置目录：只有名称、IPv4、可选 DoH、对应的线路视角
+    和「是否只作参考」这几项。DoH 必须 https；留空时查询仍会先走 UDP。
+    """
+
+    def __init__(self, parent=None, resolver: Resolver | None = None,
+                 taken: set[str] | None = None):
+        super().__init__(parent)
+        self._taken = set(taken or ())
+        self._result: Resolver | None = None
+        self.setWindowTitle(t("编辑自定义解析器") if resolver else t("添加自定义解析器"))
+
+        self.name_edit = QLineEdit(resolver.label if resolver else "")
+        self.name_edit.setPlaceholderText(t("如：家里宽带的 DNS"))
+        self.address_edit = QLineEdit(resolver.address if resolver else "")
+        self.address_edit.setPlaceholderText(t("如：202.96.128.86"))
+        self.doh_edit = QLineEdit(resolver.doh if resolver else "")
+        self.doh_edit.setPlaceholderText(t("留空则只走 UDP 查询"))
+        self.line_combo = QComboBox()
+        for line in LINE_LABELS:
+            self.line_combo.addItem(t(line), line)
+        index = self.line_combo.findData(resolver.line if resolver else "默认")
+        if index >= 0:
+            self.line_combo.setCurrentIndex(index)
+        self.reference_check = QCheckBox(t("只作参考（不计入上面的结论）"))
+        self.reference_check.setChecked(bool(resolver and resolver.reference))
+        self.hint = hint_label(t("线路用于「建议补测」：测哪条线路的记录，"
+                                 "就会优先推荐对应线路的解析器。"
+                                 "DoH 可以留空，留空只走 UDP 查询。"))
+
+        self.hint.setFixedWidth(TOTAL_WIDTH)
+
+        form = make_form()
+        form.addRow(t("名称"), fixed(self.name_edit, FIELD_WIDTH))
+        form.addRow(t("IPv4 地址"), fixed(self.address_edit, FIELD_WIDTH))
+        form.addRow(t("DoH 地址（可选）"), fixed(self.doh_edit, FIELD_WIDTH))
+        form.addRow(t("线路"), fixed(self.line_combo, FIELD_WIDTH))
+        form.addRow("", self.reference_check)
+        form.addRow(self.hint)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                   QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(t("保存"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(t("取消"))
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(DIALOG_MARGIN, DIALOG_MARGIN, DIALOG_MARGIN, DIALOG_MARGIN)
+        layout.setSpacing(SECTION_SPACING)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+    def accept_data(self) -> Resolver:
+        name = self.name_edit.text().strip()
+        if not name:
+            raise ValueError(t("名称不能为空"))
+        address = self.address_edit.text().strip()
+        try:
+            ipaddress.IPv4Address(address)
+        except ValueError:
+            raise ValueError(t("请输入合法的 IPv4 地址，例如 1.2.3.4")) from None
+        if address in self._taken:
+            raise ValueError(t("该地址已在解析器列表中"))
+        doh = self.doh_edit.text().strip()
+        if doh:
+            parsed = urlparse(doh)
+            if parsed.scheme != "https" or not parsed.netloc:
+                raise ValueError(t("DoH 地址需为 https:// 开头的完整地址"))
+        return Resolver(address=address, label=name, doh=doh,
+                        reference=self.reference_check.isChecked(),
+                        line=self.line_combo.currentData() or "默认",
+                        source="", custom=True, default_on=False)
+
+    def _on_accept(self) -> None:
+        try:
+            self._result = self.accept_data()
+        except ValueError as exc:
+            QMessageBox.warning(self, t("参数有误"), str(exc))
+            return
+        self.accept()
+
+    def resolver(self) -> Resolver | None:
+        return self._result
+
+
 # ---------------------------------------------------------------------------
-# 设置对话框（数据保存位置）
+# 设置对话框（外观、解析器、数据保存位置）
 # ---------------------------------------------------------------------------
 class SettingsDialog(QDialog):
     """设置数据保存位置与外观。
@@ -615,10 +1252,19 @@ class SettingsDialog(QDialog):
     避免出现「界面说换好了、配置其实还在旧目录」。
     """
 
+    # 解析器表要同时放下名称、IP、线路和角色，英文下 TOTAL_WIDTH 会把名称列挤断；
+    # 设置对话框单独放宽一点，其余表单仍是 TOTAL_WIDTH。
+    WIDTH = 560
+
     def __init__(self, parent, current_file: str, current_theme: str = "auto",
-                 current_language: str = "auto"):
+                 current_language: str = "auto",
+                 resolver_settings: ResolverSettings | None = None):
         super().__init__(parent)
         self.setWindowTitle(t("设置"))
+        saved = resolver_settings or ResolverSettings()
+        self._enabled_resolvers = set(saved.enabled)
+        self._custom_resolvers = list(saved.custom)
+        self._all_resolvers: list[Resolver] = []
 
         # 两块内容各自成一个 QFormLayout：标签右对齐、字段定宽，
         # 比原来「一行一个控件、全部拉满」更容易扫读。
@@ -639,6 +1285,35 @@ class SettingsDialog(QDialog):
         appearance = make_form()
         appearance.addRow(t("外观"), fixed(self.theme_combo, COMBO_WIDTH))
         appearance.addRow(t("语言"), fixed(self.language_combo, COMBO_WIDTH))
+
+        self.resolver_table = make_table(
+            [t("启用"), t("名称"), t("地址"), t("线路"), t("角色")],
+            [58, 198, 120, 76, 88], stretch_col=1)
+        self.resolver_table.setFixedWidth(self.WIDTH)
+        self.resolver_table.setFixedHeight(196)
+        self.resolver_table.itemSelectionChanged.connect(self._sync_resolver_buttons)
+        self.add_resolver_button = QPushButton(t("添加自定义…"))
+        self.add_resolver_button.clicked.connect(self._add_custom_resolver)
+        self.edit_resolver_button = QPushButton(t("编辑所选…"))
+        self.edit_resolver_button.clicked.connect(self._edit_custom_resolver)
+        self.delete_resolver_button = QPushButton(t("删除所选"))
+        self.delete_resolver_button.clicked.connect(self._delete_custom_resolver)
+        resolver_buttons = QHBoxLayout()
+        resolver_buttons.setContentsMargins(0, 0, 0, 0)
+        resolver_buttons.setSpacing(8)
+        resolver_buttons.addWidget(self.add_resolver_button)
+        resolver_buttons.addWidget(self.edit_resolver_button)
+        resolver_buttons.addWidget(self.delete_resolver_button)
+        resolver_buttons.addStretch(1)
+        self.resolver_hint = hint_label(
+            t("勾选的解析器会用于解析校验，至少要保留一个「基准」解析器。"))
+        self.resolver_hint.setFixedWidth(self.WIDTH)
+        resolvers = QVBoxLayout()
+        resolvers.setContentsMargins(0, 0, 0, 0)
+        resolvers.setSpacing(8)
+        resolvers.addWidget(self.resolver_table)
+        resolvers.addLayout(resolver_buttons)
+        resolvers.addWidget(self.resolver_hint)
 
         self.radio_app = QRadioButton(t("程序目录：{path}", path=app_dir()))
         self.radio_user = QRadioButton(t("用户目录：{path}", path=appdata_dir()))
@@ -677,9 +1352,9 @@ class SettingsDialog(QDialog):
         # 路径单独一行、不换行：长路径折成两截比看不全更难受
         path_edit = QLineEdit(current_file)
         path_edit.setReadOnly(True)
-        path_edit.setFixedWidth(TOTAL_WIDTH)
+        path_edit.setFixedWidth(self.WIDTH)
         path_edit.setCursorPosition(0)
-        path_edit.setToolTip(current_file)
+        path_edit.setToolTip(wrap_tooltip(current_file))
 
         location = QVBoxLayout()
         location.setContentsMargins(0, 0, 0, 0)
@@ -704,6 +1379,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(section_label(t("外观与语言")))
         layout.addLayout(appearance)
         layout.addSpacing(SECTION_SPACING)
+        layout.addWidget(section_label(t("解析校验")))
+        layout.addLayout(resolvers)
+        layout.addSpacing(SECTION_SPACING)
         layout.addWidget(section_label(t("数据位置")))
         layout.addLayout(location)
         layout.addSpacing(SECTION_SPACING)
@@ -712,6 +1390,123 @@ class SettingsDialog(QDialog):
         for radio in (self.radio_app, self.radio_user, self.radio_custom):
             radio.toggled.connect(self._sync_custom)
         self._sync_custom()
+        self._fill_resolvers_table()
+
+    # -- 解析器清单 ---------------------------------------------------------
+    def _fill_resolvers_table(self) -> None:
+        table = self.resolver_table
+        table.blockSignals(True)
+        table.setRowCount(0)
+        self._all_resolvers = list(BUILTIN_RESOLVERS) + list(self._custom_resolvers)
+        for row, resolver in enumerate(self._all_resolvers):
+            table.insertRow(row)
+            table.setItem(row, 0, cell(""))
+            # 勾选框用真正居中的 QCheckBox：表格自带的勾选指示器永远靠单元格左边，
+            # setTextAlignment 挪不动它，表头居中后看着偏得很明显。
+            holder = QWidget()
+            box = QCheckBox(holder)
+            box.setChecked(resolver.address in self._enabled_resolvers)
+            check_layout = QHBoxLayout(holder)
+            check_layout.setContentsMargins(0, 0, 0, 0)
+            check_layout.addWidget(box, 0, Qt.AlignmentFlag.AlignCenter)
+            table.setCellWidget(row, 0, holder)
+            name = cell(resolver.label if resolver.custom else t(resolver.label))
+            tips = []
+            if resolver.doh:
+                tips.append(t("DoH：{url}", url=resolver.doh))
+            if resolver.source:
+                tips.append(t("官方来源：{url}", url=resolver.source))
+            if tips:
+                name.setToolTip("\n".join(tips))
+            table.setItem(row, 1, name)
+            table.setItem(row, 2, cell(resolver.address))
+            table.setItem(row, 3, cell(t(fmt_line(resolver.line)), center=True))
+            table.setItem(row, 4, cell(
+                t("参考") if resolver.reference else t("基准"),
+                color=COLOR_SKIP if resolver.reference else None, center=True))
+        table.blockSignals(False)
+        self._sync_resolver_buttons()
+
+    def _resolver_checkbox(self, row: int) -> QCheckBox | None:
+        holder = self.resolver_table.cellWidget(row, 0)
+        return holder.findChild(QCheckBox) if holder is not None else None
+
+    def _sync_resolver_checks(self) -> None:
+        """把表格里的勾选状态收进内存；重建表格或保存前都要先调它。"""
+        for row, resolver in enumerate(self._all_resolvers):
+            box = self._resolver_checkbox(row)
+            if box is not None and box.isChecked():
+                self._enabled_resolvers.add(resolver.address)
+            else:
+                self._enabled_resolvers.discard(resolver.address)
+
+    def _selected_custom_resolver(self) -> Resolver | None:
+        row = self.resolver_table.currentRow()
+        if 0 <= row < len(self._all_resolvers):
+            resolver = self._all_resolvers[row]
+            if resolver.custom:
+                return resolver
+        return None
+
+    def _sync_resolver_buttons(self) -> None:
+        custom = self._selected_custom_resolver() is not None
+        self.edit_resolver_button.setEnabled(custom)
+        self.delete_resolver_button.setEnabled(custom)
+
+    def _add_custom_resolver(self) -> None:
+        self._sync_resolver_checks()
+        taken = {resolver.address for resolver in self._all_resolvers}
+        dialog = CustomResolverDialog(self, taken=taken)
+        if not dialog.exec():
+            return
+        resolver = dialog.resolver()
+        if resolver is None:
+            return
+        self._custom_resolvers.append(resolver)
+        self._enabled_resolvers.add(resolver.address)
+        self._fill_resolvers_table()
+
+    def _edit_custom_resolver(self) -> None:
+        original = self._selected_custom_resolver()
+        if original is None:
+            return
+        self._sync_resolver_checks()
+        taken = {resolver.address for resolver in self._all_resolvers
+                 if resolver.address != original.address}
+        dialog = CustomResolverDialog(self, original, taken)
+        if not dialog.exec():
+            return
+        edited = dialog.resolver()
+        if edited is None:
+            return
+        was_enabled = original.address in self._enabled_resolvers
+        index = self._custom_resolvers.index(original)
+        self._custom_resolvers[index] = edited
+        self._enabled_resolvers.discard(original.address)
+        if was_enabled:
+            self._enabled_resolvers.add(edited.address)
+        self._fill_resolvers_table()
+
+    def _delete_custom_resolver(self) -> None:
+        resolver = self._selected_custom_resolver()
+        if resolver is None:
+            return
+        self._sync_resolver_checks()
+        answer = QMessageBox.question(
+            self, t("删除自定义解析器"),
+            t("确定删除自定义解析器「{name}」吗？", name=resolver.label),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._custom_resolvers = [item for item in self._custom_resolvers
+                                  if item.address != resolver.address]
+        self._enabled_resolvers.discard(resolver.address)
+        self._fill_resolvers_table()
+
+    def chosen_resolvers(self) -> ResolverSettings:
+        self._sync_resolver_checks()
+        return ResolverSettings(set(self._enabled_resolvers), list(self._custom_resolvers))
 
     def _sync_custom(self) -> None:
         # 只有选中「自定义目录」时才允许手输路径；「浏览…」一直可用——
@@ -749,6 +1544,11 @@ class SettingsDialog(QDialog):
         if not self.chosen_dir():
             QMessageBox.warning(self, t("路径为空"), t("请选择保存目录。"))
             return
+        if not any(not resolver.reference for resolver in self.chosen_resolvers().active()):
+            QMessageBox.warning(
+                self, t("需要保留基准解析器"),
+                t("至少要启用一个「基准」解析器，否则无法判断解析是否正常。"))
+            return
         self.accept()
 
 
@@ -774,7 +1574,7 @@ class AboutDialog(QDialog):
         path_edit.setReadOnly(True)
         path_edit.setFixedWidth(TOTAL_WIDTH)
         path_edit.setCursorPosition(0)
-        path_edit.setToolTip(config_path())
+        path_edit.setToolTip(wrap_tooltip(config_path()))
 
         def value(text: str) -> QLabel:
             label = QLabel(text)

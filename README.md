@@ -90,6 +90,8 @@ python cloud_dns_manager.py --version
    导出 CSV 便于留档或交给别人核对。
 3. **③ 解析管理** —— 域名下拉自动加载记录；增删改、启用 / 暂停、
    多选批量改 TTL、点表头排序、按类型筛选、按关键字搜索。
+   选中记录后点「校验解析」，会向公共解析器实际查询并逐条显示是否生效；同时检查根域名
+   CNAME、CNAME 冲突、非法值和缺默认线路。解析器启用清单、自定义解析器和线路在「设置…」里配置。
 
 迁移的三条规则：
 
@@ -171,6 +173,8 @@ dnsmanager/
   models.py                 记录模型、迁移计划生成与执行
   i18n.py                   中英文案映射（中文原文就是键）
   theme.py                  外观与语义色：跟随系统 / 固定浅色深色
+  dnscheck.py               解析校验：DNS 报文、UDP/TCP/DoH 查询与判定
+  checkrules.py             解析器目录、启用设置与补测建议
   providers/                阿里云 / 腾讯云 / 华为云 / Cloudflare 适配器
   ui/style.qss              在 qdarktheme 之上的少量样式
   ui/form.py                表单几何与「这是哪类文字」

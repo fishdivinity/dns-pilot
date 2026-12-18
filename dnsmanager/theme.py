@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import os
 
+from PyQt6.QtWidgets import QProxyStyle, QStyle
+
 THEME_OPTIONS = [
     ("auto", "跟随系统（默认应用模式）"),
     ("light", "浅色"),
@@ -85,6 +87,24 @@ def load_qss(mode: str = "light") -> str:
 LINK_COLORS = {"light": "#0078d4", "dark": "#8ab4f7"}
 
 
+class _TipStyle(QProxyStyle):
+    """悬停提示的节奏：Qt 默认要停约 700ms 才弹，看长值像没反应。
+
+    提示内容怎么折行见 ui/widgets.wrap_tooltip；这里只管多久出来、换到下一个控件
+    要不要重新等。Fusion 仍然是底座，别的行为一概不动。
+    """
+
+    WAKE_UP_MS = 250
+    FALL_ASLEEP_MS = 120
+
+    def styleHint(self, hint, option=None, widget=None, returnData=None) -> int:
+        if hint == QStyle.StyleHint.SH_ToolTip_WakeUpDelay:
+            return self.WAKE_UP_MS
+        if hint == QStyle.StyleHint.SH_ToolTip_FallAsleepDelay:
+            return self.FALL_ASLEEP_MS
+        return super().styleHint(hint, option, widget, returnData)
+
+
 def _set_link_palette(app, mode: str) -> None:
     from PyQt6.QtGui import QColor, QPalette
 
@@ -100,6 +120,7 @@ def apply_theme(app, setting: str) -> str:
     mode = resolve_mode(setting)
     try:
         app.setStyle("Fusion")
+        app.setStyle(_TipStyle("Fusion"))
         app.setPalette(app.style().standardPalette())
     except Exception:
         pass

@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 )
 
 from dnsmanager import __author__, __license__, __url__, __version__
+from dnsmanager.checkrules import load_resolver_settings
 from dnsmanager.config import (
     APP_NAME,
     APP_TITLE,
@@ -47,6 +48,7 @@ from dnsmanager.config import (
     save_config,
     set_data_dir,
 )
+from dnsmanager.dnscheck import check_records
 from dnsmanager.i18n import set_language, t
 from dnsmanager.models import (
     Account,
@@ -67,6 +69,7 @@ from dnsmanager.ui.dialogs import (
     AccountDialog,
     RecordDialog,
     SettingsDialog,
+    VerifyDialog,
     show_error,
 )
 from dnsmanager.ui.pages.accounts_page import AccountsPage
@@ -98,6 +101,7 @@ class MainWindow(QMainWindow):
         self.config = settings
         self.theme = self.config.get("theme", "auto")
         self.language = self.config.get("language", "auto")
+        self.resolver_settings = load_resolver_settings(self.config.get("resolvers"))
         self.providers: dict[str, DnsProvider] = {}
         self.domains: list[DomainRef] = []
         self.plan: list[PlanItem] = []
@@ -123,6 +127,11 @@ class MainWindow(QMainWindow):
         with contextlib.suppress(Exception):
             self.styleHints().colorSchemeChanged.connect(self._on_system_theme_changed)
 
+    @property
+    def resolvers(self) -> list:
+        """解析校验当前启用的解析器：每次从设置算出来，改完设置立刻生效。"""
+        return self.resolver_settings.active()
+
     # ------------------------------------------------------------------
     # 账号页
     # ------------------------------------------------------------------
@@ -138,7 +147,8 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         # 换目录时先复制配置再写指针：复制失败就整体放弃，不留下「指针指向空目录」
-        dialog = SettingsDialog(self, config_path(), self.theme, self.language)
+        dialog = SettingsDialog(self, config_path(), self.theme, self.language,
+                                self.resolver_settings)
         if not dialog.exec():
             return
         new_dir = dialog.chosen_dir()
@@ -150,6 +160,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 QMessageBox.critical(self, t("保存位置失败"), str(exc))
                 return
+        self.resolver_settings = dialog.chosen_resolvers()
         new_theme = dialog.chosen_theme()
         if new_theme != self.theme:
             self.theme = new_theme
@@ -219,6 +230,7 @@ class MainWindow(QMainWindow):
             "target": target.domain if target else self.config.get("target", ""),
             "theme": self.theme,
             "language": self.language,
+            "resolvers": self.resolver_settings.to_config(),
         })
         data = {**self.config, "accounts": self.accounts}
         try:
@@ -715,6 +727,32 @@ class MainWindow(QMainWindow):
         self._run(job, done,
                   busy_text=t("正在把 {count} 条记录的 TTL 改为 {ttl} 秒…",
                               count=len(records), ttl=ttl))
+
+    def verify_records(self) -> None:
+        """查选中的记录在公共解析器上实际解析出什么。
+
+        只读动作：不碰云厂商接口，所以改没改过、有没有登录过都能随时跑一次。
+        窗口先弹出来再开查，结果是查到一条填一条——批量时不用干等十几秒。
+        """
+        if self._current_ref() is None:
+            return
+        records = self.manage_page.selected_records()
+        if not records:
+            QMessageBox.information(self, t("没有选中记录"),
+                                    t("请先选中要校验的记录（可多选）。"))
+            return
+        # 同名冲突、缺默认线路这类判断要看整个域名有什么记录，不能只看选中的几条
+        domain_records = list(self.manage_page.records)
+        resolvers = self.resolvers
+        # 用 dialog.resolvers 而不是外层这份：对话框里点「补测这些」会换一份清单重新查
+        dialog = VerifyDialog(
+            self, records,
+            lambda on_result, progress, cancel: check_records(
+                records, resolvers=list(dialog.resolvers), domain_records=domain_records,
+                progress=progress, on_result=on_result, cancel=cancel),
+            resolvers)
+        dialog.start()
+        dialog.exec()
 
     # ------------------------------------------------------------------
     # 线程辅助

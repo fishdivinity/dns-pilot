@@ -90,6 +90,9 @@ Use them in order ①②③:
    Rows are individually checkable, and the plan exports to CSV.
 3. **Record manager** — the zone dropdown loads records; add, edit, delete, enable/disable,
    multi-select TTL change, click a header to sort, filter by type, search by keyword.
+   With records selected, **Verify DNS** queries public resolvers and shows whether each record
+   resolves; it also checks CNAME on the apex, CNAME conflicts, malformed values and missing
+   default lines. Manage enabled resolvers, custom resolvers and lines in **Settings…**.
 
 Three migration rules:
 
@@ -177,6 +180,8 @@ dnsmanager/
   models.py                 record model, migration plan build + execute
   i18n.py                   Chinese/English strings (the Chinese original is the key)
   theme.py                  appearance and semantic colours: follow system or pin light/dark
+  dnscheck.py               DNS verification: packets, UDP/TCP/DoH queries and verdicts
+  checkrules.py             resolver catalogue, enabled set and extra-test suggestions
   providers/                Alibaba / Tencent / Huawei / Cloudflare adapters
   ui/style.qss              small overrides on top of qdarktheme
   ui/form.py                form geometry, and which kind of text a label is

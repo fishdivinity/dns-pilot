@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import QApplication
 
 import cloud_dns_manager as app_module
 from dnsmanager import i18n
+from dnsmanager.dnscheck import RESOLVERS, CheckResult, Report
 from dnsmanager.models import DNSRecord, build_plan
 from dnsmanager.theme import apply_theme
 from dnsmanager.ui.dialogs import (
@@ -30,6 +31,7 @@ from dnsmanager.ui.dialogs import (
     AccountDialog,
     RecordDialog,
     SettingsDialog,
+    VerifyDialog,
 )
 
 # 明确给一份空配置：冒烟不该读写开发机上真实的账号配置
@@ -64,7 +66,29 @@ def build(app: QApplication, language: str) -> str:
     assert not record.fqdn_copy.icon().isNull(), "copy icon missing"
     record.fqdn_copy.click()
     assert QApplication.clipboard().text() == "www.example.com", "fqdn copy"
-    SettingsDialog(window, "C:/tmp/config.json", "auto", language)
+    settings = SettingsDialog(window, "C:/tmp/config.json", "auto", language)
+    assert settings.resolver_table.rowCount() == len(RESOLVERS), "resolver catalog not listed"
+    assert len(settings.chosen_resolvers().active()) == 8, "default resolver set changed"
+
+    # 校验结果对话框：正常 / 不符 / 配置问题三种行各建一次，状态色与追加行都会走到
+    checked = DNSRecord("r9", "example.com", "www", "A", "1.2.3.4")
+    results = [
+        CheckResult(checked, RESOLVERS[0], "ok", ["1.2.3.4"], 60),
+        CheckResult(checked, RESOLVERS[1], "mismatch", ["5.6.7.8"], 60),
+    ]
+    problems = [CheckResult(checked, None, "bad", message="配置检查示例")]
+    verify = VerifyDialog(window, [checked],
+                          lambda _on_result, _progress, _cancel: Report(
+                              [checked], results, rules=problems))
+    for result in [*results, *problems]:
+        verify._on_row(result)
+    verify._on_finished(Report([checked], results, rules=problems))
+    assert verify.table.rowCount() == 3, "verify table not filled"
+    assert verify.table.rowSpan(0, 0) == 3, "same record rows are not merged"
+    verify._on_header_clicked(3)          # 点表头排序：重建后行数不能变
+    assert verify.table.rowCount() == 3, "sorting dropped rows"
+    assert verify.table.rowSpan(0, 0) == 3, "sorting split the merged record cell"
+    verify.deleteLater()
 
     # 把两张表都填一次：计划表的勾选框、结果列、管理页的渲染都在这里走一遍
     plan = _plan()

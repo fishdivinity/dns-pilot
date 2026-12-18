@@ -32,8 +32,9 @@ max-complexity = 12
 
 [tool.mypy]
 python_version = "3.13"
-# 只查数据与适配层：这三处是 AI 改动最频繁、错配代价最高的地方
-files = ["dnsmanager/models.py", "dnsmanager/providers", "dnsmanager/config.py"]
+# 只查数据与适配层：这几处是 AI 改动最频繁、错配代价最高的地方
+files = ["dnsmanager/models.py", "dnsmanager/providers", "dnsmanager/config.py",
+         "dnsmanager/dnscheck.py", "dnsmanager/checkrules.py"]
 warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true

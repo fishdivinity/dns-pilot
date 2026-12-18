@@ -265,6 +265,9 @@ def load_config() -> dict:
         "target": raw.get("target", "") or "",
         "theme": raw.get("theme", "auto") or "auto",
         "language": raw.get("language", "auto") or "auto",
+        # 解析器设置按原样带出去，由 checkrules.load_resolver_settings 校验和补默认值；
+        # 这里不拆开写，旧配置缺这个字段时 load 侧会回落到内置默认启用集。
+        "resolvers": raw.get("resolvers") if isinstance(raw.get("resolvers"), dict) else {},
     }
     if migrated:
         with contextlib.suppress(Exception):
@@ -287,6 +290,7 @@ def save_config(data: dict) -> str:
         "target": data.get("target", ""),
         "theme": data.get("theme", "auto") or "auto",
         "language": data.get("language", "auto") or "auto",
+        "resolvers": data.get("resolvers") if isinstance(data.get("resolvers"), dict) else {},
     }
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
