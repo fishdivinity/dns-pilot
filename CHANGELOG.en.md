@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.2.0] - 2026-12-18
+
+### Added
+
+- **Verify DNS** on the Record manager page: selected records are queried against several
+  public resolvers, with a row per record and resolver showing Resolves, Mismatch, No record,
+  Proxied or Query failed, plus a summary and suggestions for extra resolvers to test. The
+  dialog opens immediately and fills in results as they arrive; sortable, copyable and
+  re-runnable.
+- Resolver settings: enable or disable the built-in public/ISP resolvers, and add custom
+  resolvers (IPv4, optional DoH, baseline or reference, line) saved in `config.json`.
+- Queries use UDP first, fall back to TCP when truncated, then to DoH (following the system
+  proxy). Responses are checked for ID, question, owner and CNAME chain; TXT chunks are joined
+  before UTF-8 decoding, and CAA / SRV values are supported.
+- Offline checks: CNAME on the zone apex, CNAME conflicting with another type on the same
+  host, malformed values, and line-only records without a default line.
+- Cloudflare proxied (orange-cloud) records show as **Proxied** instead of comparing edge
+  addresses with the origin value; RFC 7505 Null MX (`0 .`) is supported.
+
+### Changed
+
+- Long tooltips wrap at a fixed width and appear sooner, so long error text and signatures no
+  longer stretch off the screen.
+
+### Fixed
+
+- With concurrent queries, a resolver breaker tripped by transient failures is cleared when an
+  in-flight query for that resolver succeeds, and records not yet started are no longer
+  skipped; closing the verification dialog cancels queries that have not been sent.
+- When the DoH concurrency limit is full, queries wait briefly before reporting busy; busy is
+  recorded as a local reason and does not trip the resolver breaker. Locally unsupported types
+  and RCODE error responses no longer count as "queries got no reply".
+- The shortest TTL no longer treats `0` as unset, so the result no longer depends on answer
+  order in the packet.
+- The record dialog allows priority 0 for Null MX and no longer shows an existing Null MX
+  priority as 10.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
